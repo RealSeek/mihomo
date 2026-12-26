@@ -6,6 +6,8 @@ import (
 	"net"
 	"syscall"
 	"testing"
+
+	"github.com/metacubex/mihomo/component/iface"
 )
 
 func TestIPv4OnlyUnderlayRecoversOnNetworkChange(t *testing.T) {
@@ -41,6 +43,9 @@ func TestIPv4OnlyUnderlayRecoversOnNetworkChange(t *testing.T) {
 	v6err = errors.New("socket protection failed")
 	ResetIPv6Route()
 	check(false)
+	v6err = iface.ErrAddrNotFound
+	ResetIPv6Route()
+	check(true)
 	v6err, v4err = syscall.EADDRNOTAVAIL, syscall.ENETUNREACH
 	ResetIPv6Route()
 	check(false)

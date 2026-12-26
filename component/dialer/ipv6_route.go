@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/common/singledo"
+	"github.com/metacubex/mihomo/component/iface"
 	"github.com/metacubex/mihomo/log"
 )
 
@@ -24,7 +25,7 @@ func ResetIPv6Route() {
 // IPv4OnlyUnderlay checks the kernel's route and source selection. UDP connect
 // sends no packets. Use the same bind, mark and socket protection as DIRECT.
 func IPv4OnlyUnderlay() bool {
-	if DefaultSocketHook != nil || (DefaultInterfaceFinder.Load() == nil && DefaultInterface.Load() == "") {
+	if DefaultSocketHook != nil {
 		return false
 	}
 	only4, err, shared := ipv6Route.Do(func() (bool, error) {
@@ -54,7 +55,16 @@ func probeIPv4Only(opt option) (bool, error) {
 	return true, nil
 }
 
+var routeErrors = []error{
+	syscall.ENETUNREACH, syscall.EADDRNOTAVAIL, syscall.EAFNOSUPPORT, syscall.ENODEV,
+	iface.ErrAddrNotFound, // Source-address binding on FreeBSD.
+}
+
 func IsRouteUnavailable(err error) bool {
-	return errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EADDRNOTAVAIL) ||
-		errors.Is(err, syscall.EAFNOSUPPORT) || errors.Is(err, syscall.ENODEV)
+	for _, routeErr := range routeErrors {
+		if errors.Is(err, routeErr) {
+			return true
+		}
+	}
+	return false
 }

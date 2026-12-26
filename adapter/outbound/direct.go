@@ -38,8 +38,8 @@ func (d *Direct) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn,
 	opts = append(opts, dialer.WithResolver(resolver.DirectHostResolver))
 	var c net.Conn
 	var err error
-	if runtime.GOOS == "android" && d.autoUnderlay(metadata) {
-		c, err = dialMobileTCP(ctx, metadata, dialer.NewDialer(opts...), dialer.IPv4OnlyUnderlay)
+	if d.autoUnderlay(metadata) {
+		c, err = dialDirectTCP(ctx, metadata, dialer.NewDialer(opts...), dialer.IPv4OnlyUnderlay)
 	} else {
 		c, err = dialer.DialContext(ctx, "tcp", metadata.RemoteAddress(), opts...)
 	}
@@ -49,7 +49,7 @@ func (d *Direct) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn,
 	return d.loopBack.NewConn(NewConn(c, d)), nil
 }
 
-func dialMobileTCP(ctx context.Context, m *C.Metadata, dial dialer.Dialer, ipv4Only func() bool) (net.Conn, error) {
+func dialDirectTCP(ctx context.Context, m *C.Metadata, dial dialer.Dialer, ipv4Only func() bool) (net.Conn, error) {
 	down := ipv4Only()
 	if down {
 		if ips := directIPv4Targets(ctx, m, resolver.DirectHostResolver); len(ips) > 0 {
@@ -105,7 +105,7 @@ func (d *Direct) ListenPacketContext(ctx context.Context, metadata *C.Metadata) 
 }
 
 func (d *Direct) ResolveUDP(ctx context.Context, metadata *C.Metadata) error {
-	if runtime.GOOS == "android" && d.autoUnderlay(metadata) && dialer.IPv4OnlyUnderlay() {
+	if d.autoUnderlay(metadata) && dialer.IPv4OnlyUnderlay() {
 		if ips := directIPv4Targets(ctx, metadata, resolver.DirectHostResolver); len(ips) > 0 {
 			metadata.DstIP = ips[randv2.IntN(len(ips))]
 			return nil
@@ -121,7 +121,7 @@ func (d *Direct) ResolveUDP(ctx context.Context, metadata *C.Metadata) error {
 	return nil
 }
 
-// Limit the default-route decision to transparent Android traffic. Explicit
+// Limit the default-route decision to transparent traffic. Explicit
 // interfaces, marks, single-stack policies and other outbounds own their routes.
 func (d *Direct) autoUnderlay(m *C.Metadata) bool {
 	if (m.Type != C.TUN && m.Type != C.EBPF) ||

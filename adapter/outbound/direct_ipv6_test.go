@@ -14,12 +14,12 @@ import (
 	C "github.com/metacubex/mihomo/constant"
 )
 
-func TestMobileDirectHandover(t *testing.T) {
+func TestDirectTCPHandover(t *testing.T) {
 	old, disabled := resolver.DirectHostResolver, resolver.DisableIPv6
 	t.Cleanup(func() { resolver.DirectHostResolver, resolver.DisableIPv6 = old, disabled })
 	resolver.DisableIPv6 = false
 	v6, v4 := netip.MustParseAddr("2001:db8::9"), netip.MustParseAddr("192.0.2.9")
-	resolver.DirectHostResolver = mobileResolver{ips: []netip.Addr{v6, v4}}
+	resolver.DirectHostResolver = underlayResolver{ips: []netip.Addr{v6, v4}}
 	m := &C.Metadata{Type: C.TUN, DstIP: v6, DstPort: 443, SniffHost: "video.test"}
 	if !NewDirect().autoUnderlay(m) || NewDirectWithOption(DirectOption{BasicOption: BasicOption{IPVersion: C.IPv6Only}}).autoUnderlay(m) {
 		t.Fatal("default and forced IPv6 policies must differ")
@@ -38,7 +38,7 @@ func TestMobileDirectHandover(t *testing.T) {
 	check := func(route func() bool, want ...string) {
 		t.Helper()
 		attempts = nil
-		conn, err := dialMobileTCP(context.Background(), m, dial, route)
+		conn, err := dialDirectTCP(context.Background(), m, dial, route)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -62,21 +62,21 @@ func TestMobileDirectHandover(t *testing.T) {
 	check(current, "[2001:db8::9]:443")
 	m.SniffHost = ""
 	down = true
-	if _, err := dialMobileTCP(context.Background(), m, dial, current); !errors.Is(err, dialer.ErrNoIPv6Route) || !errors.Is(err, syscall.ENETUNREACH) {
+	if _, err := dialDirectTCP(context.Background(), m, dial, current); !errors.Is(err, dialer.ErrNoIPv6Route) || !errors.Is(err, syscall.ENETUNREACH) {
 		t.Fatalf("unmapped IPv6 failure: %v", err)
 	}
 }
 
-type mobileResolver struct {
+type underlayResolver struct {
 	resolver.Resolver
 	ips []netip.Addr
 }
 
-func (r mobileResolver) Invalid() bool { return true }
-func (r mobileResolver) LookupIP(context.Context, string) ([]netip.Addr, error) {
+func (r underlayResolver) Invalid() bool { return true }
+func (r underlayResolver) LookupIP(context.Context, string) ([]netip.Addr, error) {
 	return r.ips, nil
 }
-func (r mobileResolver) LookupIPv4(context.Context, string) ([]netip.Addr, error) {
+func (r underlayResolver) LookupIPv4(context.Context, string) ([]netip.Addr, error) {
 	v4, _ := resolver.SortationAddr(r.ips)
 	return v4, nil
 }
@@ -102,7 +102,7 @@ func TestDirectIPv4Targets(t *testing.T) {
 		{"overlay", C.Metadata{Host: "phone.et.net."}, []netip.Addr{internal, v6}, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := directIPv4Targets(context.Background(), &tt.meta, mobileResolver{ips: tt.ips})
+			got := directIPv4Targets(context.Background(), &tt.meta, underlayResolver{ips: tt.ips})
 			if !slices.Equal(got, tt.want) {
 				t.Fatalf("targets = %v, want %v", got, tt.want)
 			}

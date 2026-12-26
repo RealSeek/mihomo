@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"net/netip"
-	"runtime"
 	"sync"
 	"time"
 
@@ -110,13 +109,10 @@ func (s *packetSender) processPacket(pc C.PacketConn, packet C.PacketAdapter, di
 }
 
 func (s *packetSender) Process(pc C.PacketConn, proxy C.WriteBackProxy) {
-	direct := false
-	if runtime.GOOS == "android" {
-		configMux.RLock()
-		leaf := proxies[pc.Chains().Last()]
-		configMux.RUnlock()
-		direct = leaf != nil && leaf.Type() == C.Direct
-	}
+	configMux.RLock()
+	leaf := proxies[pc.Chains().Last()]
+	configMux.RUnlock()
+	direct := leaf != nil && leaf.Type() == C.Direct
 	for {
 		select {
 		case <-s.ctx.Done():

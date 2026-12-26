@@ -44,9 +44,10 @@ geo-update-interval: 24 # 更新间隔，单位：小时
 log-level: debug # 日志等级 silent/error/warning/info/debug
 
 ipv6: true # 开启 IPv6 总开关，关闭阻断所有 IPv6 链接和屏蔽 DNS 请求 AAAA 记录
-# Android TUN/eBPF 直连在自动检测出口时按需检查路由。IPv6 无路由且 IPv4 可用时，
+# 各平台的 TUN 和支持 eBPF 的入站在直连时按需检查出口路由。IPv6 无路由且 IPv4 可用时，
 # 双栈域名改用 IPv4。切网后重新判断，同一网卡的检测结果最多缓存 5 秒。
 # 仅有 IPv6 地址时需要可验证的域名和对应的 IPv4 地址才能回退。
+# 指定出站网卡、路由标记或强制单栈的节点仍按节点配置拨号。
 
 tls:
   certificate: string # 证书 PEM 格式，或者 证书的路径

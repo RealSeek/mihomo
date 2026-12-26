@@ -25,6 +25,15 @@ The official server test also confirms a hot update and persistence across
 route replacement, reconnect and owner recreation. Other newly generated fields
 still require their own workflow acceptance.
 
+The engine backports the guest allocator and compilation cache from
+`easytier-go` revision `2abb1676b475` (EasyTier #2782). The guest binary,
+protocol and the local host extensions still use the base above. Both Go
+modules select the same wazero revision. On supported 64-bit systems a
+reservation lets the guest grow in place, outside the Go heap. The guest
+can reuse that space after connections close. The mapping is released when
+the module closes, while the compiled code is retained for later hosts.
+Measure the process working set as well as the Go heap when profiling this.
+
 The fork-only host changes are:
 
 - `host.Options.WebInstanceConfigPolicy` and

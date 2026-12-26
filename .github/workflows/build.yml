@@ -295,6 +295,13 @@ jobs:
         path: bin/
         merge-multiple: true
 
+    - name: Add fixed download names for x64 Alpha updates
+      working-directory: bin
+      run: |
+        version=$(<version.txt)
+        cp "mihomo-linux-amd64-v1-${version}.gz" mihomo-linux-amd64-v1.gz
+        cp "mihomo-windows-amd64-v1-${version}.zip" mihomo-windows-amd64-v1.zip
+
     - name: Calculate checksums
       run: |
         cd bin/

@@ -5,9 +5,11 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"runtime"
 	"sync"
 	"time"
 
+	"github.com/metacubex/mihomo/component/dialer"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/log"
 )
@@ -61,7 +63,7 @@ func (s *packetSender) RestoreReadFrom(addr netip.Addr) netip.Addr {
 	return addr
 }
 
-func (s *packetSender) processPacket(pc C.PacketConn, packet C.PacketAdapter) {
+func (s *packetSender) processPacket(pc C.PacketConn, packet C.PacketAdapter, direct bool) {
 	defer packet.Drop()
 	metadata := packet.Metadata()
 
@@ -81,7 +83,7 @@ func (s *packetSender) processPacket(pc C.PacketConn, packet C.PacketAdapter) {
 
 		_ = preHandleMetadata(metadata) // error was pre-checked
 		metadata = metadata.Pure()
-		if metadata.Host != "" {
+		if metadata.Host != "" || (direct && metadata.DstIP.Is6()) {
 			// TODO: ResolveUDP may take a long time to block the Process loop
 			//       but we want keep sequence sending so can't open a new goroutine
 			if err := pc.ResolveUDP(s.ctx, metadata); err != nil {
@@ -97,10 +99,24 @@ func (s *packetSender) processPacket(pc C.PacketConn, packet C.PacketAdapter) {
 		s.AddMapping(originMetadata, metadata)
 		addr = metadata.UDPAddr()
 	}
-	_ = handleUDPToRemote(packet, pc, addr)
+	err := handleUDPToRemote(packet, pc, addr)
+	if direct && err != nil && (metadata.Type == C.TUN || metadata.Type == C.EBPF) && dialer.IsRouteUnavailable(err) {
+		// A socket bound to the previous uplink cannot follow the new route.
+		// Closing it also retires its NAT mapping in handleUDPToLocal.
+		dialer.ResetIPv6Route()
+		log.Debugln("[UDP] retiring stale direct socket for %s: %v", addr, err)
+		_ = pc.Close()
+	}
 }
 
 func (s *packetSender) Process(pc C.PacketConn, proxy C.WriteBackProxy) {
+	direct := false
+	if runtime.GOOS == "android" {
+		configMux.RLock()
+		leaf := proxies[pc.Chains().Last()]
+		configMux.RUnlock()
+		direct = leaf != nil && leaf.Type() == C.Direct
+	}
 	for {
 		select {
 		case <-s.ctx.Done():
@@ -109,7 +125,7 @@ func (s *packetSender) Process(pc C.PacketConn, proxy C.WriteBackProxy) {
 			if proxy != nil {
 				proxy.UpdateWriteBack(packet)
 			}
-			s.processPacket(pc, packet)
+			s.processPacket(pc, packet, direct)
 		}
 	}
 }

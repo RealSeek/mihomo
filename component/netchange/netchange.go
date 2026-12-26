@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/metacubex/mihomo/common/batch"
+	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/component/iface"
 	"github.com/metacubex/mihomo/component/resolver"
 	P "github.com/metacubex/mihomo/constant/provider"
@@ -94,6 +95,7 @@ func (n *notifier) run(ctx context.Context, work fanOut) {
 		return
 	}
 	work.flushCache()
+	dialer.ResetIPv6Route()
 	if ctx.Err() != nil {
 		return
 	}

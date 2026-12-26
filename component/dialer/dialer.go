@@ -54,7 +54,13 @@ func DialContext(ctx context.Context, network, address string, options ...Option
 	if err != nil {
 		return nil, err
 	}
+	return Dialer{Opt: opt}.DialResolved(ctx, network, ips, port)
+}
 
+// DialResolved dials an already selected set of addresses without resolving
+// the name again. The caller has applied any address-family restrictions.
+func (d Dialer) DialResolved(ctx context.Context, network string, ips []netip.Addr, port string) (net.Conn, error) {
+	opt := d.Opt
 	tcpConcurrent := GetTcpConcurrent()
 
 	switch network {

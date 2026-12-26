@@ -155,7 +155,7 @@ func (c *PacketUpWriter) Close() error {
 	return nil
 }
 
-func NewTransport(dialRaw DialRawFunc, wrapTLS WrapTLSFunc, dialQUIC DialQUICFunc, alpn []string, keepAlivePeriod time.Duration) http.RoundTripper {
+func NewTransport(dialRaw DialRawFunc, wrapTLS WrapTLSFunc, dialQUIC DialQUICFunc, alpn []string, keepAlivePeriod time.Duration, h2MaxReceiveBufferPerStream int) http.RoundTripper {
 	if len(alpn) == 1 && alpn[0] == "h3" { // `alpn: [h3]` means using h3 mode
 		if keepAlivePeriod == 0 {
 			keepAlivePeriod = QuicgoH3KeepAlivePeriod
@@ -223,7 +223,8 @@ func NewTransport(dialRaw DialRawFunc, wrapTLS WrapTLSFunc, dialQUIC DialQUICFun
 		IdleConnTimeout: ConnIdleTimeout,
 		Protocols:       protocols,
 		HTTP2: &http.HTTP2Config{
-			SendPingTimeout: keepAlivePeriod,
+			MaxReceiveBufferPerStream: h2MaxReceiveBufferPerStream,
+			SendPingTimeout:           keepAlivePeriod,
 		},
 	}
 }
@@ -350,7 +351,7 @@ func (c *Client) DialStreamOne(ctx context.Context) (net.Conn, error) {
 		Host:   c.cfg.Host,
 		Path:   c.cfg.NormalizedPath(),
 	}
-	pr, pw := io.Pipe()
+	pr, pw := httputils.NewUploadPipe()
 
 	conn := &Conn{writer: pw}
 
@@ -404,7 +405,9 @@ func (c *Client) DialStreamOne(ctx context.Context) (net.Conn, error) {
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			_ = resp.Body.Close()
-			wrc.CloseWithError(fmt.Errorf("xhttp stream-one bad status: %s", resp.Status))
+			err = fmt.Errorf("xhttp stream-one bad status: %s", resp.Status)
+			_ = pr.CloseWithError(err)
+			wrc.CloseWithError(err)
 			return
 		}
 		wrc.Set(resp.Body)
@@ -423,7 +426,6 @@ func (c *Client) DialStreamOne(ctx context.Context) (net.Conn, error) {
 
 	conn.reader = wrc
 	conn.onClose = func() {
-		_ = pr.Close()
 		httputils.CloseTransport(transport)
 		reqCancel()
 	}
@@ -453,7 +455,7 @@ func (c *Client) DialStreamUp(ctx context.Context) (net.Conn, error) {
 		Host:   downloadCfg.Host,
 		Path:   downloadCfg.NormalizedPath(),
 	}
-	pr, pw := io.Pipe()
+	pr, pw := httputils.NewUploadPipe()
 
 	conn := &Conn{writer: pw}
 
@@ -565,7 +567,6 @@ func (c *Client) DialStreamUp(ctx context.Context) (net.Conn, error) {
 
 	conn.reader = wrc
 	conn.onClose = func() {
-		_ = pr.Close()
 		httputils.CloseTransport(uploadTransport)
 		httputils.CloseTransport(downloadTransport)
 		reqCancel()

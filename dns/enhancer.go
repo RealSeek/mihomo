@@ -10,15 +10,16 @@ import (
 )
 
 type ResolverEnhancer struct {
-	ipv6          bool
-	mode          C.DNSMode
-	fakeIPPool    *fakeip.Pool
-	fakeIPPool6   *fakeip.Pool
-	fakeIPSkipper *fakeip.Skipper
-	fakeIPTTL     int
-	mapping       *lru.LruCache[netip.Addr, string]
-	useHosts      bool
-	easyTier      []EasyTierNetwork
+	ipv6                 bool
+	mode                 C.DNSMode
+	fakeIPPool           *fakeip.Pool
+	fakeIPPool6          *fakeip.Pool
+	fakeIPSkipper        *fakeip.Skipper
+	fakeIPTTL            int
+	fakeIPDisableMapping bool
+	mapping              *lru.LruCache[netip.Addr, string]
+	useHosts             bool
+	easyTier             []EasyTierNetwork
 }
 
 func (h *ResolverEnhancer) FakeIPEnabled() bool {
@@ -160,14 +161,15 @@ func (h *ResolverEnhancer) StoreFakePoolState() {
 }
 
 type EnhancerConfig struct {
-	IPv6          bool
-	EnhancedMode  C.DNSMode
-	FakeIPPool    *fakeip.Pool
-	FakeIPPool6   *fakeip.Pool
-	FakeIPSkipper *fakeip.Skipper
-	FakeIPTTL     int
-	UseHosts      bool
-	EasyTier      []EasyTierNetwork
+	IPv6                 bool
+	EnhancedMode         C.DNSMode
+	FakeIPPool           *fakeip.Pool
+	FakeIPPool6          *fakeip.Pool
+	FakeIPSkipper        *fakeip.Skipper
+	FakeIPTTL            int
+	FakeIPDisableMapping bool
+	UseHosts             bool
+	EasyTier             []EasyTierNetwork
 }
 
 func NewEnhancer(cfg EnhancerConfig) *ResolverEnhancer {
@@ -185,6 +187,7 @@ func NewEnhancer(cfg EnhancerConfig) *ResolverEnhancer {
 		}
 		e.fakeIPSkipper = cfg.FakeIPSkipper
 		e.fakeIPTTL = cfg.FakeIPTTL
+		e.fakeIPDisableMapping = cfg.FakeIPDisableMapping
 		if e.fakeIPTTL < 1 {
 			e.fakeIPTTL = 1
 		}

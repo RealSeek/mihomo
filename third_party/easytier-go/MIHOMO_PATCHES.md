@@ -2,18 +2,18 @@
 
 This directory is a project-owned copy of the pinned module
 `github.com/easytier/easytier/easytier-go` at Go version
-`v0.0.0-20261005082529-8b7f1f0196ed` (official v2.7.0 source commit
-`8b7f1f0196edb5b580829ed5f135050fb5853478`). It includes the upstream
+`v0.0.0-20261223115553-2d5d1c9ee853` (official v2.7.2 source commit
+`2d5d1c9ee8538dbed4e3111f4f19e73a279a7d3c`). It includes the upstream
 license, generated protobufs, and embedded WASM artifact. The protobufs retain
-the official v2.7.0 schema. The WASM is rebuilt from local staging commit
-`ecc0a81ce7400933874943aba3644d87a0a92165`, with SHA256
-`d01bf1c861dd57dbf0d3fc526260270dc39e44888aa9f307ed6786a4c2d6649a`, and
+the official v2.7.2 schema. The WASM is rebuilt from local staging commit
+`ac177f2e1727eb486faaccce38af0f52fd495263`, with SHA256
+`4c8c9f61c45f75315121e604b445ba7e8bee8569d444353fd688fbc6cea46ac4`, and
 schema SHA256
-`09d71b2964e418b15fcb42e6836f45c33f8c047aa1a93e71b83edf6e5622d454`.
+`4de6a75212be441a5d3d38a3781cc327865fd5dc3215d553c31897346823ecae`.
 The staged WASM checksum has been verified. The Go source revision and embedded
 source revision remain distinct; the embedded artifact includes the local Rust
 dynamic-environment and management changes recorded by the staging commit.
-The ordered Rust patches, including vendored portable transport libraries,
+The Rust patches, including vendored portable transport libraries,
 are retained in `../easytier-core-patches`; its README documents regeneration.
 
 Historical evidence: the previous embedded artifact at
@@ -25,17 +25,28 @@ The official server test also confirms a hot update and persistence across
 route replacement, reconnect and owner recreation. Other newly generated fields
 still require their own workflow acceptance.
 
-The engine backports the guest allocator and compilation cache from
-`easytier-go` revision `2abb1676b475` (EasyTier #2782). The guest binary,
-protocol and the local host extensions still use the base above. Both Go
-modules select the same wazero revision. On supported 64-bit systems a
+v2.7.2 includes the guest allocator and compilation cache from EasyTier #2782.
+Both Go modules select the same wazero revision. On supported 64-bit systems a
 reservation lets the guest grow in place, outside the Go heap. The guest
 can reuse that space after connections close. The mapping is released when
 the module closes, while the compiled code is retained for later hosts.
 Measure the process working set as well as the Go heap when profiling this.
 
+The WASI reactor keeps TCP state for retransmitted FINs in TIME-WAIT. Patch
+0002 releases the two empty 128 KiB buffers after the application drops the
+stream, leaving the active socket windows and close timer intact. On Windows
+amd64, one host with two local instances opened 200 TCP connections per round,
+sent a short payload on each, closed both ends and waited two seconds. Working
+set at the fifth batch of 200 was 496 MiB before this patch and 230 MiB after
+it. This short test measures the isolated data plane, not total mihomo usage.
+
 The fork-only host changes are:
 
+- Host-wide network updates refresh each live connector and the WebClient
+  through the v2.7.2 environment snapshots. Instance-specific mapped listeners
+  and protected ports are retained. The upstream per-instance update API
+  remains available. The schema digest includes both annotations.proto and
+  core_config.proto alongside the management messages;
 - `host.Options.WebInstanceConfigPolicy` and
   `host.WebInstanceConfigPolicy`, which validate or rewrite configuration
   center TOML before Web-owned create, overwrite, or recovery. The callback
@@ -109,7 +120,7 @@ matching transport connection, and `CONNECTED` connector endpoint.
 actual embedded guest, verifies node identity and address, leaves the managed
 endpoint and configuration intact, and covers application-owned read access.
 
-The official v2.7.0 WASI `hosted_network_config` conversion filters
+The official v2.7.2 WASI `hosted_network_config` conversion filters
 `vpn_portal_config`; the read-only VPN portal query is registered, but mihomo
 does not yet provide the required `PortalHost` adapter. The WASI build script
 enables `wasm-host-tunnel-outbound` in Full connectivity mode, retaining gateway
@@ -124,7 +135,7 @@ The separately reviewed `w568w/easytier-go` baseline is kept only as a local
 comparison checkout under `.tools/easytier-w568w/` (commit
 `06b3a7a0bc9503780842858f15acd771dab2420a`, 2026-10-02). It exposes a pure-Go
 `HostNetwork` and standard `net.Conn`/`net.Listener`/`net.PacketConn` API. It is
-not substituted for this module: mihomo needs the official v2.7.0 WASI guest,
+not substituted for this module: mihomo needs the official v2.7.2 WASI guest,
 its generated management protobufs, and the host ABI used by the WebClient and
 shared packet plane. The comparison informed the socket and DNS adapter shape;
 no incompatible second EasyTier module is added to the build.

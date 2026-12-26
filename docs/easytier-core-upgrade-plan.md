@@ -1,4 +1,6 @@
-# EasyTier embedded core v2.7.0 upgrade plan
+# EasyTier embedded core v2.7.0 upgrade history
+
+The active build uses v2.7.2. See [current provenance](../third_party/easytier-go/MIHOMO_PATCHES.md) and [rebuild instructions](../third_party/easytier-core-patches/README.md). The notes below describe the earlier v2.7.0 migration.
 
 Status: source-build tools authorized and prepared on 2026-10-08. The official source/library upgrade is within
 the existing project task authorization; the pinned source has now been staged

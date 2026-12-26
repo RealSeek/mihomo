@@ -20,19 +20,19 @@ phone browser. That record identifies the unavailable listener transports.
 ## Architecture
 
 - The pinned official `github.com/easytier/easytier/easytier-go` module at
-  `v0.0.0-20261005082529-8b7f1f0196ed` hosts an embedded WASM build of the
+  `v0.0.0-20261223115553-2d5d1c9ee853` hosts an embedded WASM build of the
   upstream Rust core. Its
   generated protobufs derive from `easytier-proto`; the peer protocol is not
   reimplemented in mihomo. The project-local copy under
   `third_party/easytier-go` retains the artifact and license, adding Go host
   policies, effective configuration snapshots, and WebClient termination
   observation. Its delta is recorded in `MIHOMO_PATCHES.md`.
-  Official checkout `8b7f1f0196edb5b580829ed5f135050fb5853478` is the
-  v2.7.0 tag. The embedded core is rebuilt from local staging commit
-  `ecc0a81ce7400933874943aba3644d87a0a92165`, with WASM SHA256
-  `d01bf1c861dd57dbf0d3fc526260270dc39e44888aa9f307ed6786a4c2d6649a`
+  Official checkout `2d5d1c9ee8538dbed4e3111f4f19e73a279a7d3c` is the
+  v2.7.2 tag. The embedded core is rebuilt from local staging commit
+  `ac177f2e1727eb486faaccce38af0f52fd495263`, with WASM SHA256
+  `4c8c9f61c45f75315121e604b445ba7e8bee8569d444353fd688fbc6cea46ac4`
   and schema SHA256
-  `09d71b2964e418b15fcb42e6836f45c33f8c047aa1a93e71b83edf6e5622d454`.
+  `4de6a75212be441a5d3d38a3781cc327865fd5dc3215d553c31897346823ecae`.
   The rebuilt hash is verified; capability checks use the actual guest.
 - `Instance.SendPacket` and `Instance.ReceivePacket` connect the upstream IP
   packet plane to the existing mihomo TUN. Overlay-bound packets enter EasyTier

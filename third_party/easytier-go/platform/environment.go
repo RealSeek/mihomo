@@ -10,10 +10,9 @@ type ConnectorEnvironment interface {
 	LocalAddrForRemote(context.Context, *net.UDPAddr, SocketContext) (net.Addr, error)
 }
 
-// EnvironmentSnapshot is the host-observed network state supplied when an
-// EasyTier instance or WebClient is created. Core remains responsible for all
-// policy decisions made from these facts. Host.UpdateEnvironment can publish a
-// complete replacement to long-lived instances after an underlay change.
+// EnvironmentSnapshot describes host network state at startup or after an
+// underlay change. Host.UpdateEnvironment preserves instance listener mappings
+// and protected ports. Instance.UpdateEnvironment replaces the full snapshot.
 type EnvironmentSnapshot struct {
 	PublicIPv4           *netip.Addr
 	InterfaceIPv4s       []netip.Addr

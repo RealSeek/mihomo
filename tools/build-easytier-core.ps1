@@ -1,4 +1,4 @@
-param([string]$EasyTierSource = 'output/easytier/upstream-v2.7.0')
+param([string]$EasyTierSource = 'output/easytier/upstream-v2.7.2')
 $ErrorActionPreference = 'Stop'
 $projectDirectory = Split-Path $PSScriptRoot -Parent
 $buildTools = Join-Path $projectDirectory '.tools/easytier-upgrade'
@@ -7,6 +7,7 @@ $env:RUSTUP_HOME = Join-Path $buildTools 'rustup'
 $env:CARGO_HOME = Join-Path $buildTools 'cargo'
 $env:CARGO_TARGET_DIR = Join-Path $buildTools 'target'
 $env:CARGO_NET_OFFLINE = 'true'
+$env:PROTOC_INCLUDE = Join-Path $buildTools 'tools/protoc-35.1/include'
 $env:PROTOC = Join-Path $buildTools 'tools/protoc-35.1/bin/protoc.exe'
 $env:CC_wasm32_wasip1 = Join-Path $buildTools 'tools/llvm-23.1.2/bin/clang.exe'
 $env:AR_wasm32_wasip1 = Join-Path $buildTools 'tools/llvm-23.1.2/bin/llvm-ar.exe'

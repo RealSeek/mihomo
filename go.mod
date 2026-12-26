@@ -9,7 +9,7 @@ require (
 	github.com/cilium/ebpf v0.22.1-0.20260724091036-00feb08ae4e5
 	github.com/coreos/go-iptables v0.8.0
 	github.com/dlclark/regexp2 v1.12.0
-	github.com/easytier/easytier/easytier-go v0.0.0-20261005082529-8b7f1f0196ed
+	github.com/easytier/easytier/easytier-go v0.0.0-20261223115553-2d5d1c9ee853
 	github.com/enfein/mieru/v3 v3.41.0
 	github.com/gobwas/ws v1.4.0
 	github.com/gofrs/uuid/v5 v5.4.0

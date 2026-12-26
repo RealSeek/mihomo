@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"runtime/debug"
 	"sync"
@@ -27,6 +28,7 @@ type Options struct {
 	Services            platform.Services
 	PacketQueueCapacity int
 	Management          reactor.ManagementHandler
+	LogWriter           io.Writer
 }
 
 type Host struct {
@@ -37,6 +39,7 @@ type Host struct {
 	module  api.Module
 	reactor *reactor.Reactor
 	options Options
+	adapter *hostabi.Adapter
 
 	guestMu             sync.Mutex
 	environmentRevision uint64
@@ -103,7 +106,11 @@ func NewHost(ctx context.Context, options Options) (_ *Host, err error) {
 		return nil, fmt.Errorf("compile embedded EasyTier core: %w", err)
 	}
 	defer release()
-	module, err = runtime.InstantiateModule(withGuestMemoryAllocator(ctx), compiled, newModuleConfig())
+	moduleConfig := newModuleConfig()
+	if options.LogWriter != nil {
+		moduleConfig = moduleConfig.WithStdout(options.LogWriter)
+	}
+	module, err = runtime.InstantiateModule(withGuestMemoryAllocator(ctx), compiled, moduleConfig)
 	if err != nil {
 		return nil, fmt.Errorf("instantiate embedded EasyTier core: %w", err)
 	}
@@ -121,6 +128,7 @@ func NewHost(ctx context.Context, options Options) (_ *Host, err error) {
 		module:    module,
 		reactor:   hostReactor,
 		options:   options,
+		adapter:   adapter,
 		instances: make(map[*Instance]struct{}),
 		closeDone: make(chan struct{}),
 	}
@@ -190,6 +198,7 @@ func (host *Host) CreateInstance(
 
 	lifetime, cancel := context.WithCancel(host.ctx)
 	instance := &Instance{
+		guestHandle:       core.Handle(),
 		host:              host,
 		ctx:               lifetime,
 		cancel:            cancel,
@@ -375,6 +384,9 @@ func (host *Host) removeWebClient(client *WebClient) {
 
 func (host *Host) removeInstance(instance *Instance) {
 	host.mu.Lock()
+	if instance.guestHandle != 0 {
+		host.adapter.DropEnvironment(instance.guestHandle)
+	}
 	delete(host.instances, instance)
 	host.mu.Unlock()
 }

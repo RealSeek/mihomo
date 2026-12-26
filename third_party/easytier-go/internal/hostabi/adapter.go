@@ -11,15 +11,16 @@ import (
 const importModule = "easytier_host"
 
 type Adapter struct {
-	reactor *reactor.Reactor
-	aeads   aeadCache
+	reactor     *reactor.Reactor
+	aeads       aeadCache
+	environment *environmentStore
 }
 
 func New(runtime *reactor.Reactor) (*Adapter, error) {
 	if runtime == nil {
 		return nil, fmt.Errorf("create host ABI adapter with nil reactor")
 	}
-	return &Adapter{reactor: runtime}, nil
+	return &Adapter{reactor: runtime, environment: newEnvironmentStore()}, nil
 }
 
 func (adapter *Adapter) Instantiate(ctx context.Context, runtime wazero.Runtime) error {
@@ -174,6 +175,9 @@ func (adapter *Adapter) Instantiate(ctx context.Context, runtime wazero.Runtime)
 		NewFunctionBuilder().WithGoModuleFunction(adapter.takeTunnelBindFunction(), tunnelResultTypes, hostI32ResultTypes).Export("take_tunnel_bind").
 		NewFunctionBuilder().WithGoModuleFunction(adapter.startTunnelAcceptFunction(), tunnelAcceptStartTypes, hostI32ResultTypes).Export("start_tunnel_accept").
 		NewFunctionBuilder().WithGoModuleFunction(adapter.takeTunnelAcceptFunction(), tunnelResultTypes, hostI32ResultTypes).Export("take_tunnel_accept").
+		NewFunctionBuilder().
+		WithGoModuleFunction(adapter.takeEnvironmentUpdateFunction(), takeEnvironmentUpdateParameterTypes, hostI32ResultTypes).
+		Export("take_environment_update").
 		Instantiate(ctx)
 	return err
 }

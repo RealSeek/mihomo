@@ -19,7 +19,9 @@ const (
 )
 
 var managementProtoFiles = []string{
+	"annotations.proto",
 	"common.proto",
+	"core_config.proto",
 	"error.proto",
 	"acl.proto",
 	"peer_rpc.proto",

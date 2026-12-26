@@ -1,2 +1,4 @@
 # Patch context preserves the target source's indentation.
 docs/patches/*.patch text eol=lf -whitespace
+third_party/easytier-core-patches/*.patch text eol=lf -whitespace
+third_party/easytier-go/script/*.sh text eol=lf

@@ -1,0 +1,84 @@
+From ac177f2e1727eb486faaccce38af0f52fd495263 Mon Sep 17 00:00:00 2001
+From: RealSeek <66584031+RealSeek@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 19:52:04 +0800
+Subject: [PATCH] mihomo: release drained TIME-WAIT payload buffers in WASI
+
+Keep FIN retransmission, routing leases and the full window for active streams. Apply the small smoltcp change to a private copy of the checksum-pinned crate.
+---
+ .../gateway/smoltcp/tokio_smoltcp/reactor.rs  |  6 ++++++
+ script/build-wasi-core.sh                     | 18 +++++++++++++++++-
+ script/smoltcp-time-wait.patch                | 19 +++++++++++++++++++
+ 3 files changed, 42 insertions(+), 1 deletion(-)
+ create mode 100644 script/smoltcp-time-wait.patch
+
+diff --git a/easytier-core/src/gateway/smoltcp/tokio_smoltcp/reactor.rs b/easytier-core/src/gateway/smoltcp/tokio_smoltcp/reactor.rs
+index a5664c39dab9dec37a006f85c3223ab6bc6dbaaa..e34fe994fe6ea211b355c4503d07f79088bc00a7 100644
+--- a/easytier-core/src/gateway/smoltcp/tokio_smoltcp/reactor.rs
++++ b/easytier-core/src/gateway/smoltcp/tokio_smoltcp/reactor.rs
+@@ -366,6 +366,12 @@ fn prepare_tcp_close(
+             let _ = socket.recv(|data| (data.len(), ()));
+             changed = true;
+         }
++        // A TIME-WAIT socket must still acknowledge duplicate FINs, but no
++        // longer needs 256 KiB of buffers in the non-shrinking WASM heap.
++        #[cfg(target_os = "wasi")]
++        if socket.state() == tcp::State::TimeWait && socket.recv_capacity() != 0 {
++            socket.release_time_wait_buffers();
++        }
+         // The normal TCP timeout measures inactivity, so ACKs can extend it.
+         // A released application resource has an absolute teardown deadline.
+         if now >= entry.deadline && socket.state() != tcp::State::Closed {
+diff --git a/script/build-wasi-core.sh b/script/build-wasi-core.sh
+index 818fe37d3ce636608a594bf0333fc21f5aeeefe0..8dcdd90014949d93500cf1a0b9d087d351fd63af 100755
+--- a/script/build-wasi-core.sh
++++ b/script/build-wasi-core.sh
+@@ -122,7 +122,23 @@ if [[ "$version" != *"version ${binaryen_version} "* ]]; then
+     exit 1
+ fi
+ 
+-cargo build --locked --release --target wasm32-wasip1 -p easytier-core \
++# Patch a private copy of the locked crate, leaving Cargo's registry intact.
++crate=smoltcp-0.14.0
++cache_dir="${CARGO_HOME:-$HOME/.cargo}/registry/cache"
++cache_dir="${cache_dir//\\//}"
++if ! compgen -G "$cache_dir/*/$crate.crate" > /dev/null; then
++    cargo fetch --locked --target wasm32-wasip1
++fi
++archives=("$cache_dir"/*/"$crate.crate")
++if [[ "$(sha256_file "${archives[0]}")" != "b6f8b28ad56c6e35524a37dd492af5d1a47e31e1a4d175cd12f89c075f01980f" ]]; then
++    echo "smoltcp 0.14.0 checksum mismatch" >&2
++    exit 1
++fi
++mkdir -p target
++(cd "$(dirname "${archives[0]}")" && tar -xzf "$crate.crate" -C "$repository_root/target")
++git apply --directory="target/$crate" script/smoltcp-time-wait.patch
++
++cargo build --config 'paths=["target/smoltcp-0.14.0"]' --locked --release --target wasm32-wasip1 -p easytier-core \
+     --no-default-features \
+     --features "$core_features"
+ 
+diff --git a/script/smoltcp-time-wait.patch b/script/smoltcp-time-wait.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..25378344b9ed3ae6f4c837270a469a4b6cb3deda
+--- /dev/null
++++ b/script/smoltcp-time-wait.patch
+@@ -0,0 +1,19 @@
++--- a/src/socket/tcp.rs
+++++ b/src/socket/tcp.rs
++@@ -901,6 +901,16 @@
++         self.state
++     }
++ 
+++    /// Release payload storage once the application is gone and both FINs
+++    /// have been acknowledged. Keep the tuple and retransmitted-FIN handling.
+++    #[cfg(feature = "std")]
+++    pub fn release_time_wait_buffers(&mut self) {
+++        if self.state == State::TimeWait && self.rx_buffer.is_empty() && self.tx_buffer.is_empty() {
+++            self.rx_buffer = SocketBuffer::new(Vec::new());
+++            self.tx_buffer = SocketBuffer::new(Vec::new());
+++        }
+++    }
+++
++     fn reset(&mut self) {
++         let rx_cap_log2 =
++             mem::size_of::<usize>() * 8 - self.rx_buffer.capacity().leading_zeros() as usize;

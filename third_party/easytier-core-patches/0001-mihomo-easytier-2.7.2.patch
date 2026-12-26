@@ -1,32 +1,46 @@
-From 81907bb07518b7d6344a3c78a3aa885a3bbc717a Mon Sep 17 00:00:00 2001
-From: mihomo-build <mihomo-build@localhost>
-Date: Thu, 8 Oct 2026 13:06:11 +0800
-Subject: [PATCH 6/6] mihomo: add portable WG QUIC KCP transports
+From d36c90754c5d1df7aecbc91c18e31f8df5e8c939 Mon Sep 17 00:00:00 2001
+From: RealSeek <66584031+RealSeek@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 19:43:11 +0800
+Subject: [PATCH] mihomo: port host networking, management and portable
+ transports to EasyTier 2.7.2
 
+Use the upstream connector snapshots for network changes. Preserve the embedded packet plane, STUN refresh, WG, QUIC, KCP and external tunnels. Use the project protoc toolchain.
 ---
- Cargo.lock                                    |  557 +++-
- Cargo.toml                                    |    3 +
+ Cargo.lock                                    |  694 ++++-
  easytier-core/Cargo.toml                      |    8 +
  easytier-core/src/config/mod.rs               |    2 +-
- .../src/connectivity/protocol/mod.rs          |   53 +-
+ easytier-core/src/connectivity/direct/mod.rs  |    4 +
+ .../src/connectivity/protocol/mod.rs          |   57 +-
  .../src/connectivity/protocol/quic.rs         |  218 ++
  .../src/connectivity/protocol/wireguard.rs    |  216 ++
+ .../src/connectivity/stun/collector.rs        |  289 +-
  easytier-core/src/gateway/proxy/mihomo_kcp.rs |  308 ++
  .../src/gateway/proxy/mihomo_quic.rs          |  474 +++
  easytier-core/src/gateway/proxy/mod.rs        |    4 +
  easytier-core/src/host/socket/factory.rs      |    5 +-
+ easytier-core/src/instance/mod.rs             |    7 +
  easytier-core/src/listener/mod.rs             |    8 +-
  easytier-core/src/listener/plan.rs            |    6 +-
+ easytier-core/src/management/forwarded_rpc.rs |   47 +-
+ .../src/management/instance_rpc/full.rs       |  167 +-
+ .../management/instance_rpc/packet_proxy.rs   |   36 +
+ easytier-core/src/management/mod.rs           |   18 +-
  easytier-core/src/tunnel/mihomo_quic.rs       |  341 +++
  .../src/tunnel/mihomo_quic_session.rs         |  195 ++
  easytier-core/src/tunnel/mod.rs               |    4 +
+ easytier-core/src/wasi/abi.rs                 |    4 +
  easytier-core/src/wasi/adapter/mod.rs         |    2 +
  easytier-core/src/wasi/adapter/public_ipv6.rs |   39 +
- easytier-core/src/wasi/adapter/tunnel.rs      |   12 -
- easytier-core/src/wasi/runtime.rs             |   97 +-
+ easytier-core/src/wasi/adapter/tunnel.rs      |   99 +-
+ easytier-core/src/wasi/imports.rs             |   12 +
+ easytier-core/src/wasi/runtime.rs             |  179 +-
+ easytier-core/src/wasi/schema.rs              |   59 +
  easytier-core/src/wasi/time.rs                |   17 +
+ easytier-core/src/wasi/web_client.rs          |   21 +-
+ easytier-proto/Cargo.toml                     |    8 +-
+ easytier-proto/build/main.rs                  |  118 -
  easytier/src/tunnel/protocol.rs               |    4 +-
- script/build-wasi-core.sh                     |    2 +-
+ script/build-wasi-core.sh                     |    4 +-
  vendor/boringtun-easytier/.cargo-ok           |    1 +
  .../boringtun-easytier/.cargo_vcs_info.json   |    6 +
  vendor/boringtun-easytier/Cargo.toml          |  142 +
@@ -150,7 +164,7 @@ Subject: [PATCH 6/6] mihomo: add portable WG QUIC KCP transports
  vendor/quinn/src/work_limiter.rs              |  224 ++
  vendor/quinn/tests/many_connections.rs        |  187 ++
  vendor/quinn/tests/post_quantum.rs            |  124 +
- 146 files changed, 31946 insertions(+), 137 deletions(-)
+ 158 files changed, 32743 insertions(+), 439 deletions(-)
  create mode 100644 easytier-core/src/connectivity/protocol/quic.rs
  create mode 100644 easytier-core/src/connectivity/protocol/wireguard.rs
  create mode 100644 easytier-core/src/gateway/proxy/mihomo_kcp.rs
@@ -283,10 +297,10 @@ Subject: [PATCH 6/6] mihomo: add portable WG QUIC KCP transports
  create mode 100644 vendor/quinn/tests/post_quantum.rs
 
 diff --git a/Cargo.lock b/Cargo.lock
-index 2ac9903..b420a82 100644
+index 9b6ba63b0749b0a9fd03b9f7893ed88202218bd9..e53812c90019fa730155d07389a2d27fca3f6117 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -191,7 +191,7 @@ checksum = "f211a51805bc641f3ad5b7664c77d2547af685cc33b4cd8d31964027a46f13f1"
+@@ -179,7 +179,7 @@ checksum = "f211a51805bc641f3ad5b7664c77d2547af685cc33b4cd8d31964027a46f13f1"
  dependencies = [
   "anstyle",
   "memchr",
@@ -295,7 +309,7 @@ index 2ac9903..b420a82 100644
  ]
  
  [[package]]
-@@ -307,7 +307,7 @@ version = "0.6.0"
+@@ -295,7 +295,7 @@ version = "0.6.0"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "8454c8a44ce2cb9cc7e7fae67fc6128465b343b92c6631e94beca3c8d1524ea5"
  dependencies = [
@@ -304,7 +318,52 @@ index 2ac9903..b420a82 100644
   "yansi",
  ]
  
-@@ -374,12 +374,23 @@ version = "0.7.2"
+@@ -360,7 +360,7 @@ dependencies = [
+  "arrow-data",
+  "arrow-schema",
+  "chrono",
+- "half",
++ "half 2.7.1",
+  "hashbrown 0.17.1",
+  "num-complex",
+  "num-integer",
+@@ -374,7 +374,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "6c6bf2edf52662586214410c6030204215453eb86b8715037e8951326e173b19"
+ dependencies = [
+  "bytes",
+- "half",
++ "half 2.7.1",
+  "num-bigint 0.5.1",
+  "num-traits",
+ ]
+@@ -394,7 +394,7 @@ dependencies = [
+  "atoi 3.1.1",
+  "base64 0.23.1",
+  "chrono",
+- "half",
++ "half 2.7.1",
+  "lexical-core",
+  "num-traits",
+  "ryu",
+@@ -419,7 +419,7 @@ checksum = "d0a7becabdb9bf3fa058b55845c52e0f792bedc88fd0e28d6580c9730a902b60"
+ dependencies = [
+  "arrow-buffer",
+  "arrow-schema",
+- "half",
++ "half 2.7.1",
+  "num-integer",
+  "num-traits",
+ ]
+@@ -448,7 +448,7 @@ dependencies = [
+  "arrow-buffer",
+  "arrow-data",
+  "arrow-schema",
+- "half",
++ "half 2.7.1",
+ ]
+ 
+ [[package]]
+@@ -534,12 +534,23 @@ version = "0.7.2"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "435a87a52755b8f27fcf321ac4f04b2802e337c8c4872923137471ec39c37532"
  dependencies = [
@@ -329,15 +388,15 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "async-channel"
  version = "2.5.0"
-@@ -418,6 +429,32 @@ dependencies = [
+@@ -578,6 +589,32 @@ dependencies = [
   "slab",
  ]
  
 +[[package]]
 +name = "async-fs"
-+version = "2.2.0"
++version = "2.3.0"
 +source = "registry+https://github.com/rust-lang/crates.io-index"
-+checksum = "8034a681df4aed8b8edbd7fbe472401ecf009251c8b40556b304567052e294c5"
++checksum = "2f319ad0f5af5f8636ef319f7402fabb05ebb7aedcefe74dc62364280c24a7a6"
 +dependencies = [
 + "async-lock",
 + "blocking",
@@ -362,7 +421,7 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "async-io"
  version = "2.6.0"
-@@ -442,25 +479,36 @@ version = "3.4.2"
+@@ -602,25 +639,36 @@ version = "3.4.2"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "290f7f2596bd5b78a9fec8088ccd89180d7f9f55b94b0576823bbbdc72ee8311"
  dependencies = [
@@ -402,7 +461,7 @@ index 2ac9903..b420a82 100644
   "futures-lite",
   "rustix 1.1.5",
  ]
-@@ -504,6 +552,32 @@ dependencies = [
+@@ -664,6 +712,32 @@ dependencies = [
   "windows-sys 0.61.2",
  ]
  
@@ -435,7 +494,7 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "async-stream"
  version = "0.3.6"
-@@ -606,6 +680,17 @@ version = "0.1.14"
+@@ -775,6 +849,17 @@ version = "0.1.14"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "21e4227379beff4205943696e6c3e0cd809bacdf3f0edd6e3dd153e2269571a4"
  
@@ -453,21 +512,20 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "auto_impl"
  version = "1.3.0"
-@@ -623,12 +708,28 @@ version = "1.5.1"
+@@ -792,12 +877,27 @@ version = "1.5.1"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
  
 +[[package]]
 +name = "aws-lc-fips-sys"
-+version = "0.14.2"
++version = "0.14.6"
 +source = "registry+https://github.com/rust-lang/crates.io-index"
-+checksum = "03367707e92796b190a4207d4d39b0a4271d574503d2969c2b0cfbf5c87658ee"
++checksum = "708c33c9f830c40f2960065e1aaf8ffb6876b9a1fbf1d16fbbeb6be6aa9dcbfd"
 +dependencies = [
-+ "bindgen",
++ "bindgen 0.73.2",
 + "cc",
 + "cmake",
 + "dunce",
-+ "fs_extra",
 + "pkg-config",
 + "regex",
 +]
@@ -482,7 +540,20 @@ index 2ac9903..b420a82 100644
   "aws-lc-sys",
   "zeroize",
  ]
-@@ -846,6 +947,12 @@ version = "1.8.3"
+@@ -971,6 +1071,12 @@ version = "2.2.6"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "a3a647dce9631f152a99ec16cfc09267ae55fe280d5dc288964027d458076323"
+ 
++[[package]]
++name = "base64"
++version = "0.13.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "9e1b586273c5702936fe7b7d6896644d8be71e6314cfe09d3167c95f712589e8"
++
+ [[package]]
+ name = "base64"
+ version = "0.21.7"
+@@ -995,6 +1101,12 @@ version = "1.8.3"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
  
@@ -495,16 +566,33 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "bigdecimal"
  version = "0.4.10"
-@@ -870,6 +977,8 @@ dependencies = [
-  "cexpr",
-  "clang-sys",
-  "itertools 0.13.0",
+@@ -1027,6 +1139,25 @@ dependencies = [
+  "syn 2.0.119",
+ ]
+ 
++[[package]]
++name = "bindgen"
++version = "0.73.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "787ef8ef523575546b106a58213d6e6b06198a05c2f757258c68a74273670cfa"
++dependencies = [
++ "bitflags 2.13.2",
++ "cexpr",
++ "clang-sys",
 + "log",
-+ "prettyplease 0.2.37",
-  "proc-macro2",
-  "quote",
-  "regex",
-@@ -969,7 +1078,7 @@ version = "1.7.0"
++ "prettyplease 0.3.0",
++ "proc-macro2",
++ "quote",
++ "regex",
++ "rustc-hash",
++ "shlex 2.0.1",
++ "syn 3.0.6",
++]
++
+ [[package]]
+ name = "bit-set"
+ version = "0.8.0"
+@@ -1118,7 +1249,7 @@ version = "1.7.0"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "a70e4329df6cb94385eed412ec92375c3cdd8a6e502493d1229b6414e4036dfa"
  dependencies = [
@@ -513,8 +601,8 @@ index 2ac9903..b420a82 100644
   "async-task",
   "futures-io",
   "futures-lite",
-@@ -999,6 +1108,36 @@ dependencies = [
-  "syn 3.0.6",
+@@ -1173,6 +1304,36 @@ dependencies = [
+  "x25519-dalek 2.0.1",
  ]
  
 +[[package]]
@@ -536,7 +624,7 @@ index 2ac9903..b420a82 100644
 + "libc",
 + "mock_instant",
 + "nix 0.25.1",
-+ "parking_lot",
++ "parking_lot 0.12.5",
 + "rand_core 0.6.4",
 + "ring",
 + "socket2 0.4.10",
@@ -548,9 +636,9 @@ index 2ac9903..b420a82 100644
 +]
 +
  [[package]]
- name = "boringtun-easytier"
- version = "0.6.1"
-@@ -1385,7 +1524,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ name = "borsh"
+ version = "1.8.1"
+@@ -1525,7 +1686,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "57663b653d948a338bfb3eeba9bb2fd5fcfaecb9e199e87e1eda4d9e8b240fd9"
  dependencies = [
   "ciborium-io",
@@ -559,7 +647,7 @@ index 2ac9903..b420a82 100644
  ]
  
  [[package]]
-@@ -1430,6 +1569,17 @@ dependencies = [
+@@ -1570,6 +1731,17 @@ dependencies = [
   "libloading 0.8.9",
  ]
  
@@ -577,7 +665,7 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "clap"
  version = "4.6.7"
-@@ -1452,7 +1602,7 @@ dependencies = [
+@@ -1592,7 +1764,7 @@ dependencies = [
   "strsim",
   "terminal_size",
   "unicase",
@@ -586,7 +674,7 @@ index 2ac9903..b420a82 100644
  ]
  
  [[package]]
-@@ -1461,7 +1611,7 @@ version = "4.6.11"
+@@ -1601,7 +1773,7 @@ version = "4.6.11"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "037e2a1a92236d0aff7e845093f64661d6df4c02c9fcc61a60e9e1d736fa392f"
  dependencies = [
@@ -595,7 +683,7 @@ index 2ac9903..b420a82 100644
  ]
  
  [[package]]
-@@ -1470,7 +1620,7 @@ version = "4.6.2"
+@@ -1610,7 +1782,7 @@ version = "4.6.2"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "ffb66bc82eb9c92b1727310ae2c5868df22ae7cf46185bc5c544a4fa71955e49"
  dependencies = [
@@ -604,7 +692,7 @@ index 2ac9903..b420a82 100644
   "clap_complete",
  ]
  
-@@ -1766,6 +1916,32 @@ dependencies = [
+@@ -1913,6 +2085,54 @@ dependencies = [
   "cfg-if",
  ]
  
@@ -634,10 +722,32 @@ index 2ac9903..b420a82 100644
 + "walkdir",
 +]
 +
++[[package]]
++name = "criterion"
++version = "0.7.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e1c047a62b0cc3e145fa84415a3191f628e980b194c2755aa12300a4e6cbd928"
++dependencies = [
++ "anes",
++ "cast",
++ "ciborium",
++ "clap 4.6.7",
++ "criterion-plot 0.6.0",
++ "itertools 0.13.0",
++ "num-traits",
++ "oorandom",
++ "regex",
++ "serde",
++ "serde_json",
++ "tinytemplate",
++ "tokio",
++ "walkdir",
++]
++
  [[package]]
  name = "criterion"
  version = "0.8.2"
-@@ -1776,8 +1952,8 @@ dependencies = [
+@@ -1923,8 +2143,8 @@ dependencies = [
   "anes",
   "cast",
   "ciborium",
@@ -648,7 +758,7 @@ index 2ac9903..b420a82 100644
   "itertools 0.13.0",
   "num-traits",
   "oorandom",
-@@ -1791,6 +1967,16 @@ dependencies = [
+@@ -1938,6 +2158,26 @@ dependencies = [
   "walkdir",
  ]
  
@@ -662,10 +772,20 @@ index 2ac9903..b420a82 100644
 + "itertools 0.10.5",
 +]
 +
++[[package]]
++name = "criterion-plot"
++version = "0.6.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "9b1bcc0dc7dfae599d84ad0b1a55f80cde8af3725da8313b528da95ef783e338"
++dependencies = [
++ "cast",
++ "itertools 0.13.0",
++]
++
  [[package]]
  name = "criterion-plot"
  version = "0.8.2"
-@@ -1926,6 +2112,27 @@ dependencies = [
+@@ -2117,6 +2357,27 @@ dependencies = [
   "syn 2.0.119",
  ]
  
@@ -693,16 +813,16 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "ctor"
  version = "0.8.0"
-@@ -2170,7 +2377,7 @@ dependencies = [
-  "parking_lot",
+@@ -2353,7 +2614,7 @@ dependencies = [
+  "parking_lot 0.12.5",
   "rand 0.10.2",
   "ring",
 - "socket2",
 + "socket2 0.6.5",
-  "thiserror 2.0.20",
+  "thiserror 2.0.21",
   "tracing",
   "x25519-dalek 3.0.0",
-@@ -2350,6 +2557,16 @@ dependencies = [
+@@ -2548,6 +2809,16 @@ dependencies = [
   "zeroize",
  ]
  
@@ -719,7 +839,7 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "dirs"
  version = "4.0.0"
-@@ -2391,6 +2608,17 @@ dependencies = [
+@@ -2589,6 +2860,17 @@ dependencies = [
   "windows-sys 0.61.2",
  ]
  
@@ -737,15 +857,7 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "dispatch2"
  version = "0.3.1"
-@@ -2539,18 +2767,18 @@ dependencies = [
-  "atomic_refcell",
-  "base64 0.23.1",
-  "bon",
-- "boringtun-easytier",
-+ "boringtun-easytier 0.6.1 (registry+https://github.com/rust-lang/crates.io-index)",
-  "bytecodec",
-  "byteorder",
-  "bytes",
+@@ -2744,11 +3026,11 @@ dependencies = [
   "cfg_aliases",
   "chrono",
   "cidr",
@@ -759,34 +871,34 @@ index 2ac9903..b420a82 100644
   "crossbeam",
   "dashmap",
   "defguard_wireguard_rs",
-@@ -2578,7 +2806,7 @@ dependencies = [
+@@ -2776,7 +3058,7 @@ dependencies = [
   "hyper",
   "hyper-util",
   "indoc",
 - "kcp-sys",
-+ "kcp-sys 0.1.0 (git+https://github.com/EasyTier/kcp-sys?rev=268533568d734ae89dc89603078da3ca522effe1)",
++ "kcp-sys 0.1.0 (git+https://github.com/EasyTier/kcp-sys?rev=a83d0952c4b0e9ebf64264f1ea50342141dd71ce)",
   "log",
   "machine-uid",
   "maplit",
-@@ -2596,7 +2824,7 @@ dependencies = [
-  "pnet_datalink",
-  "prost 0.14.4",
+@@ -2795,7 +3077,7 @@ dependencies = [
+  "prost",
+  "prost-types",
   "quanta",
 - "quinn",
 + "quinn 0.11.12 (registry+https://github.com/rust-lang/crates.io-index)",
   "quinn-proto",
   "rand 0.8.8",
   "rcgen",
-@@ -2612,7 +2840,7 @@ dependencies = [
-  "sha2 0.11.0",
+@@ -2813,7 +3095,7 @@ dependencies = [
+  "sha2 0.10.9",
   "shellexpand",
   "smoltcp",
 - "socket2",
 + "socket2 0.6.5",
-  "strum 0.28.0",
+  "strum",
   "stun_codec",
   "sys-locale",
-@@ -2633,7 +2861,7 @@ dependencies = [
+@@ -2834,7 +3116,7 @@ dependencies = [
   "tracing",
   "tracing-subscriber",
   "tun-easytier",
@@ -795,36 +907,55 @@ index 2ac9903..b420a82 100644
   "url",
   "uuid",
   "winapi",
-@@ -2674,6 +2902,7 @@ dependencies = [
-  "base64 0.23.1",
+@@ -2877,6 +3159,7 @@ dependencies = [
+  "base64 0.22.1",
   "bitflags 2.13.2",
   "bon",
-+ "boringtun-easytier 0.6.1",
++ "boringtun-easytier",
   "bytecodec",
   "bytes",
-  "chacha20poly1305 0.11.0",
-@@ -2691,6 +2920,7 @@ dependencies = [
+  "chacha20poly1305 0.10.1",
+@@ -2896,6 +3179,7 @@ dependencies = [
   "hyper",
   "hyper-util",
   "idna",
 + "kcp-sys 0.1.0",
+  "lzokay-native",
   "openssl",
-  "ordered_hash_map",
-  "parking_lot",
-@@ -2701,9 +2931,12 @@ dependencies = [
-  "prost 0.14.4",
-  "prost-types 0.14.4",
+  "optionize",
+@@ -2909,12 +3193,15 @@ dependencies = [
+  "prost-reflect",
+  "prost-types",
   "quanta",
 + "quinn 0.11.12",
 + "quinn-proto",
   "rand 0.8.8",
+  "reed-solomon-erasure",
   "ring",
   "rustls",
+  "rustls-pki-types",
+  "rustls-platform-verifier",
 + "seahash",
   "serde",
   "serde_json",
-  "sha2 0.11.0",
-@@ -2893,7 +3126,7 @@ dependencies = [
+  "sha2 0.10.9",
+@@ -3060,7 +3347,6 @@ dependencies = [
+  "prost-types",
+  "prost-wkt-types",
+  "quote",
+- "reqwest",
+  "serde",
+  "serde_json",
+  "sha2 0.10.9",
+@@ -3070,7 +3356,6 @@ dependencies = [
+  "url",
+  "uuid",
+  "x25519-dalek 2.0.1",
+- "zip",
+ ]
+ 
+ [[package]]
+@@ -3082,7 +3367,7 @@ dependencies = [
   "axum",
   "axum-extra",
   "chrono",
@@ -833,8 +964,8 @@ index 2ac9903..b420a82 100644
   "dashmap",
   "easytier",
   "jsonwebtoken",
-@@ -2927,7 +3160,7 @@ dependencies = [
-  "base64 0.23.1",
+@@ -3115,7 +3400,7 @@ dependencies = [
+  "base64 0.22.1",
   "chrono",
   "cidr",
 - "clap",
@@ -842,7 +973,7 @@ index 2ac9903..b420a82 100644
   "dashmap",
   "easytier",
   "easytier-core",
-@@ -3261,6 +3494,12 @@ dependencies = [
+@@ -3486,6 +3771,12 @@ dependencies = [
   "arrayvec",
  ]
  
@@ -855,7 +986,7 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "event-listener"
  version = "5.4.2"
-@@ -3277,7 +3516,7 @@ version = "0.5.4"
+@@ -3502,7 +3793,7 @@ version = "0.5.4"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "8be9f3dfaaffdae2972880079a491a1a8bb7cbed0b8dd7a347f668b4150a3b93"
  dependencies = [
@@ -864,7 +995,7 @@ index 2ac9903..b420a82 100644
   "pin-project-lite",
  ]
  
-@@ -3954,6 +4193,18 @@ dependencies = [
+@@ -4147,6 +4438,18 @@ dependencies = [
   "walkdir",
  ]
  
@@ -883,7 +1014,7 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "gobject-sys"
  version = "0.18.0"
-@@ -4080,6 +4331,12 @@ dependencies = [
+@@ -4273,6 +4576,12 @@ dependencies = [
   "tracing",
  ]
  
@@ -896,7 +1027,7 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "half"
  version = "2.7.1"
-@@ -4185,6 +4442,15 @@ version = "0.5.0"
+@@ -4381,6 +4690,15 @@ version = "0.5.0"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
  
@@ -912,7 +1043,7 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "hermit-abi"
  version = "0.5.3"
-@@ -4489,7 +4755,7 @@ dependencies = [
+@@ -4687,7 +5005,7 @@ dependencies = [
   "libc",
   "percent-encoding",
   "pin-project-lite",
@@ -921,7 +1052,7 @@ index 2ac9903..b420a82 100644
   "system-configuration 0.7.0",
   "tokio",
   "tower-service",
-@@ -4795,7 +5061,7 @@ version = "0.3.4"
+@@ -4991,7 +5309,7 @@ version = "0.3.4"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "4d40460c0ce33d6ce4b0630ad68ff63d6661961c48b6dba35e5a4d81cfb48222"
  dependencies = [
@@ -930,7 +1061,23 @@ index 2ac9903..b420a82 100644
   "widestring 1.2.1",
   "windows-registry",
   "windows-result 0.4.1",
-@@ -4970,6 +5236,20 @@ dependencies = [
+@@ -5047,6 +5365,15 @@ version = "1.70.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
+ 
++[[package]]
++name = "itertools"
++version = "0.10.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b0fd2260e829bddf4cb6ea802289de2f86d6a7a690192fbe91b3f46e0f2c8473"
++dependencies = [
++ "either",
++]
++
+ [[package]]
+ name = "itertools"
+ version = "0.11.0"
+@@ -5157,6 +5484,20 @@ dependencies = [
   "jiff-tzdb",
  ]
  
@@ -951,7 +1098,7 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "jni"
  version = "0.21.1"
-@@ -5111,6 +5391,28 @@ dependencies = [
+@@ -5297,6 +5638,28 @@ dependencies = [
   "zeroize",
  ]
  
@@ -961,15 +1108,15 @@ index 2ac9903..b420a82 100644
 +dependencies = [
 + "anyhow",
 + "auto_impl",
-+ "bindgen",
++ "bindgen 0.72.1",
 + "bitflags 2.13.2",
 + "bytes",
 + "cc",
 + "dashmap",
 + "kcp-sys 0.1.0 (git+https://github.com/EasyTier/kcp-sys.git?rev=d7427c22d764deb1860a7d37acc446ed5033464c)",
-+ "parking_lot",
++ "parking_lot 0.12.5",
 + "rand 0.8.8",
-+ "thiserror 2.0.20",
++ "thiserror 2.0.21",
 + "tokio",
 + "tokio-util",
 + "tracing",
@@ -980,25 +1127,19 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "kcp-sys"
  version = "0.1.0"
-@@ -5133,6 +5435,28 @@ dependencies = [
-  "zerocopy 0.7.35",
- ]
- 
-+[[package]]
-+name = "kcp-sys"
-+version = "0.1.0"
-+source = "git+https://github.com/EasyTier/kcp-sys.git?rev=d7427c22d764deb1860a7d37acc446ed5033464c#d7427c22d764deb1860a7d37acc446ed5033464c"
-+dependencies = [
-+ "anyhow",
-+ "auto_impl",
-+ "bindgen",
+@@ -5304,7 +5667,29 @@ source = "git+https://github.com/EasyTier/kcp-sys?rev=a83d0952c4b0e9ebf64264f1ea
+ dependencies = [
+  "anyhow",
+  "auto_impl",
+- "bindgen",
++ "bindgen 0.72.1",
 + "bitflags 2.13.2",
 + "bytes",
 + "cc",
 + "dashmap",
-+ "parking_lot",
++ "parking_lot 0.12.5",
 + "rand 0.8.8",
-+ "thiserror 2.0.20",
++ "thiserror 2.0.21",
 + "tokio",
 + "tokio-util",
 + "tracing",
@@ -1006,10 +1147,18 @@ index 2ac9903..b420a82 100644
 + "zerocopy 0.7.35",
 +]
 +
- [[package]]
- name = "keyboard-types"
- version = "0.7.0"
-@@ -5144,6 +5468,15 @@ dependencies = [
++[[package]]
++name = "kcp-sys"
++version = "0.1.0"
++source = "git+https://github.com/EasyTier/kcp-sys.git?rev=d7427c22d764deb1860a7d37acc446ed5033464c#d7427c22d764deb1860a7d37acc446ed5033464c"
++dependencies = [
++ "anyhow",
++ "auto_impl",
++ "bindgen 0.72.1",
+  "bitflags 2.13.2",
+  "bytes",
+  "cc",
+@@ -5330,6 +5715,15 @@ dependencies = [
   "unicode-segmentation",
  ]
  
@@ -1025,7 +1174,7 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "lazy_static"
  version = "1.5.0"
-@@ -5299,6 +5632,9 @@ name = "log"
+@@ -5529,6 +5923,9 @@ name = "log"
  version = "0.4.34"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
@@ -1034,8 +1183,8 @@ index 2ac9903..b420a82 100644
 +]
  
  [[package]]
- name = "lru-slab"
-@@ -5490,6 +5826,12 @@ dependencies = [
+ name = "lru"
+@@ -5730,6 +6127,12 @@ dependencies = [
   "windows-sys 0.61.2",
  ]
  
@@ -1048,32 +1197,51 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "moka"
  version = "0.12.16"
-@@ -5501,7 +5843,7 @@ dependencies = [
+@@ -5741,7 +6144,7 @@ dependencies = [
   "crossbeam-epoch",
   "crossbeam-utils",
   "equivalent",
 - "event-listener",
 + "event-listener 5.4.2",
   "futures-util",
-  "parking_lot",
+  "parking_lot 0.12.5",
   "portable-atomic",
-@@ -6059,6 +6401,15 @@ dependencies = [
+@@ -6085,6 +6488,18 @@ dependencies = [
+  "smallvec",
+ ]
+ 
++[[package]]
++name = "nix"
++version = "0.25.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f346ff70e7dbfd675fe90590b92d59ef2de15a8779ae305ebcbfd3f0caf59be4"
++dependencies = [
++ "autocfg",
++ "bitflags 1.3.2",
++ "cfg-if",
++ "libc",
++]
++
+ [[package]]
+ name = "nix"
+ version = "0.29.0"
+@@ -6276,6 +6691,15 @@ dependencies = [
   "syn 2.0.119",
  ]
  
 +[[package]]
 +name = "num_threads"
-+version = "0.1.7"
++version = "0.1.8"
 +source = "registry+https://github.com/rust-lang/crates.io-index"
-+checksum = "5c7398b9c8b70908f6371f47ed36737907c87c52af34c268fed0bf0ceb92ead9"
++checksum = "cabcc654086861f9e1bc5115258de62ef92c79b20f4615a1b0cc57c4e82027d4"
 +dependencies = [
 + "libc",
 +]
 +
  [[package]]
  name = "oauth2"
- version = "5.0.0"
-@@ -6577,7 +6928,7 @@ checksum = "d0984e668274d34691bc2b262ef0d115de5fa9973bcdee7ae32213f93099153e"
+ version = "5.1.0"
+@@ -6837,7 +7261,7 @@ checksum = "d0984e668274d34691bc2b262ef0d115de5fa9973bcdee7ae32213f93099153e"
  dependencies = [
   "bytecount",
   "fnv",
@@ -1082,7 +1250,7 @@ index 2ac9903..b420a82 100644
  ]
  
  [[package]]
-@@ -6811,6 +7162,12 @@ version = "0.2.17"
+@@ -7076,6 +7500,12 @@ version = "0.2.17"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
  
@@ -1095,7 +1263,7 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "piper"
  version = "0.2.5"
-@@ -6962,7 +7319,7 @@ checksum = "5d0e4f59085d47d8241c88ead0f274e8a0cb551f3625263c05eb8dd897c34218"
+@@ -7230,7 +7660,7 @@ checksum = "5d0e4f59085d47d8241c88ead0f274e8a0cb551f3625263c05eb8dd897c34218"
  dependencies = [
   "cfg-if",
   "concurrent-queue",
@@ -1104,7 +1272,7 @@ index 2ac9903..b420a82 100644
   "pin-project-lite",
   "rustix 1.1.5",
   "windows-sys 0.61.2",
-@@ -7370,6 +7727,18 @@ version = "0.1.30"
+@@ -7594,6 +8024,18 @@ version = "0.1.30"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
  
@@ -1123,7 +1291,7 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "quanta"
  version = "0.12.6"
-@@ -7409,6 +7778,38 @@ dependencies = [
+@@ -7633,6 +8075,38 @@ dependencies = [
   "memchr",
  ]
  
@@ -1143,14 +1311,14 @@ index 2ac9903..b420a82 100644
 + "futures-io",
 + "pin-project-lite",
 + "quinn-proto",
-+ "quinn-udp",
++ "quinn-udp 0.5.15",
 + "rand 0.10.2",
 + "rcgen",
 + "rustc-hash",
 + "rustls",
 + "smol",
 + "socket2 0.6.5",
-+ "thiserror 2.0.20",
++ "thiserror 2.0.21",
 + "tokio",
 + "tracing",
 + "tracing-futures",
@@ -1162,16 +1330,20 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "quinn"
  version = "0.11.12"
-@@ -7422,7 +7823,7 @@ dependencies = [
-  "quinn-udp",
+@@ -7643,10 +8117,10 @@ dependencies = [
+  "cfg_aliases",
+  "pin-project-lite",
+  "quinn-proto",
+- "quinn-udp",
++ "quinn-udp 0.5.16",
   "rustc-hash",
   "rustls",
 - "socket2",
 + "socket2 0.6.5",
-  "thiserror 2.0.20",
+  "thiserror 2.0.21",
   "tokio",
   "tracing",
-@@ -7440,6 +7841,7 @@ dependencies = [
+@@ -7664,6 +8138,7 @@ dependencies = [
   "fastbloom",
   "getrandom 0.4.3",
   "lru-slab",
@@ -1179,13 +1351,29 @@ index 2ac9903..b420a82 100644
   "rand 0.10.2",
   "rand_pcg",
   "ring",
-@@ -7457,13 +7859,11 @@ dependencies = [
+@@ -7678,6 +8153,21 @@ dependencies = [
+  "web-time",
+ ]
+ 
++[[package]]
++name = "quinn-udp"
++version = "0.5.15"
++dependencies = [
++ "cfg_aliases",
++ "criterion 0.7.0",
++ "libc",
++ "log",
++ "once_cell",
++ "socket2 0.6.5",
++ "tokio",
++ "tracing",
++ "windows-sys 0.61.2",
++]
++
  [[package]]
  name = "quinn-udp"
- version = "0.5.15"
--source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "35a133f956daabe89a61a685c2649f13d82d5aa4bd5d12d1277e1072a21c0694"
- dependencies = [
+ version = "0.5.16"
+@@ -7687,7 +8177,7 @@ dependencies = [
   "cfg_aliases",
   "libc",
   "once_cell",
@@ -1194,34 +1382,48 @@ index 2ac9903..b420a82 100644
   "tracing",
   "windows-sys 0.61.2",
  ]
-@@ -7799,7 +8199,7 @@ dependencies = [
-  "mime",
+@@ -7988,11 +8478,8 @@ checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
+ dependencies = [
+  "base64 0.23.1",
+  "bytes",
+- "encoding_rs",
+- "futures-channel",
+  "futures-core",
+  "futures-util",
+- "h2",
+  "http",
+  "http-body",
+  "http-body-util",
+@@ -8001,10 +8488,8 @@ dependencies = [
+  "hyper-util",
+  "js-sys",
+  "log",
+- "mime",
   "percent-encoding",
   "pin-project-lite",
 - "quinn",
-+ "quinn 0.11.12 (registry+https://github.com/rust-lang/crates.io-index)",
   "rustls",
   "rustls-pki-types",
   "rustls-platform-verifier",
-@@ -8099,6 +8499,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
- checksum = "0d41d731c7d2f962d1ccc364cec258de3c0e93b38c2fb3ba97ac74513048d634"
+@@ -8315,6 +8800,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
  dependencies = [
   "aws-lc-rs",
 + "log",
   "once_cell",
   "ring",
   "rustls-pki-types",
-@@ -8314,7 +8715,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
- checksum = "da80ebcdb44571e86f03a2bdcb5532136a87397f366f38bbce64673fc5e6a450"
+@@ -8556,7 +9042,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "04469c4a54e7271fe3fe2b8140102a2cd2eb7e48129a3afcd013b9909ddebc3c"
  dependencies = [
   "chrono",
 - "clap",
 + "clap 4.6.7",
   "dotenvy",
   "glob",
-  "regex",
-@@ -8344,7 +8745,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
- checksum = "07c577f2959277e936c1d08109acd1e08fc36a95ef29ec028190ba82cad8f96e"
+  "indoc",
+@@ -8589,7 +9075,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "07970137dbbed6daf56a2429db349abfb68ed1c79206957c30d4a0e9ea808c08"
  dependencies = [
   "async-trait",
 - "clap",
@@ -1229,7 +1431,7 @@ index 2ac9903..b420a82 100644
   "dotenvy",
   "sea-orm",
   "sea-orm-cli",
-@@ -8544,6 +8945,16 @@ dependencies = [
+@@ -8783,6 +9269,16 @@ dependencies = [
   "serde",
  ]
  
@@ -1246,7 +1448,7 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "serde_core"
  version = "1.0.229"
-@@ -8594,6 +9005,7 @@ version = "1.0.151"
+@@ -8833,6 +9329,7 @@ version = "1.0.151"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
  dependencies = [
@@ -1254,7 +1456,7 @@ index 2ac9903..b420a82 100644
   "itoa",
   "memchr",
   "serde",
-@@ -8959,6 +9371,23 @@ dependencies = [
+@@ -9214,6 +9711,23 @@ dependencies = [
   "serde",
  ]
  
@@ -1278,7 +1480,7 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "smoltcp"
  version = "0.14.0"
-@@ -8990,6 +9419,16 @@ dependencies = [
+@@ -9242,6 +9756,16 @@ dependencies = [
   "subtle",
  ]
  
@@ -1295,7 +1497,7 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "socket2"
  version = "0.6.5"
-@@ -9093,7 +9532,7 @@ dependencies = [
+@@ -9345,7 +9869,7 @@ dependencies = [
   "crc",
   "crossbeam-queue",
   "either",
@@ -1304,7 +1506,7 @@ index 2ac9903..b420a82 100644
   "futures-core",
   "futures-intrusive",
   "futures-io",
-@@ -9960,7 +10399,16 @@ version = "0.3.0"
+@@ -10227,7 +10751,16 @@ version = "0.3.0"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "0f8daae29995a24f65619e19d8d31dea5b389f3d853d8bf297bbf607cd0014cc"
  dependencies = [
@@ -1322,7 +1524,7 @@ index 2ac9903..b420a82 100644
  ]
  
  [[package]]
-@@ -10025,7 +10473,7 @@ checksum = "b63feaf3343d35b6ca4d50483f94843803b0f51634937cc2ec519fc32232bc52"
+@@ -10292,7 +10825,7 @@ checksum = "b63feaf3343d35b6ca4d50483f94843803b0f51634937cc2ec519fc32232bc52"
  dependencies = [
   "fax",
   "flate2",
@@ -1331,18 +1533,18 @@ index 2ac9903..b420a82 100644
   "quick-error",
   "weezl",
   "zune-jpeg",
-@@ -10070,7 +10518,9 @@ checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
+@@ -10336,7 +10869,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
  dependencies = [
   "deranged",
-  "js-sys",
 + "libc",
   "num-conv",
 + "num_threads",
   "powerfmt",
   "serde_core",
   "time-core",
-@@ -10131,7 +10581,7 @@ dependencies = [
-  "parking_lot",
+@@ -10406,7 +10941,7 @@ dependencies = [
+  "parking_lot 0.12.5",
   "pin-project-lite",
   "signal-hook-registry",
 - "socket2",
@@ -1350,7 +1552,7 @@ index 2ac9903..b420a82 100644
   "tokio-macros",
   "tracing",
   "windows-sys 0.61.2",
-@@ -10377,7 +10827,7 @@ dependencies = [
+@@ -10652,7 +11187,7 @@ dependencies = [
   "hyper-util",
   "percent-encoding",
   "pin-project",
@@ -1359,7 +1561,7 @@ index 2ac9903..b420a82 100644
   "sync_wrapper",
   "tokio",
   "tokio-stream",
-@@ -10568,6 +11018,16 @@ dependencies = [
+@@ -10843,6 +11378,16 @@ dependencies = [
   "valuable",
  ]
  
@@ -1376,7 +1578,7 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "tracing-log"
  version = "0.2.0"
-@@ -10592,6 +11052,7 @@ dependencies = [
+@@ -10867,6 +11412,7 @@ dependencies = [
   "sharded-slab",
   "smallvec",
   "thread_local",
@@ -1384,7 +1586,20 @@ index 2ac9903..b420a82 100644
   "tracing",
   "tracing-core",
   "tracing-log",
-@@ -10825,6 +11286,12 @@ version = "1.13.3"
+@@ -10967,12 +11513,6 @@ dependencies = [
+  "wintun",
+ ]
+ 
+-[[package]]
+-name = "typed-path"
+-version = "0.12.3"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8e28f89b80c87b8fb0cf04ab448d5dd0dd0ade2f8891bae878de66a75a28600e"
+-
+ [[package]]
+ name = "typeid"
+ version = "1.0.3"
+@@ -11100,6 +11640,12 @@ version = "1.13.3"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
  
@@ -1397,7 +1612,7 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "unicode-width"
  version = "0.2.2"
-@@ -10953,6 +11420,12 @@ version = "0.1.1"
+@@ -11229,6 +11775,12 @@ version = "0.1.1"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
  
@@ -1410,7 +1625,7 @@ index 2ac9903..b420a82 100644
  [[package]]
  name = "vcpkg"
  version = "0.2.15"
-@@ -12274,7 +12747,7 @@ dependencies = [
+@@ -12540,7 +13092,7 @@ dependencies = [
   "async-trait",
   "blocking",
   "enumflags2",
@@ -1419,33 +1634,59 @@ index 2ac9903..b420a82 100644
   "futures-core",
   "futures-lite",
   "hex",
-diff --git a/Cargo.toml b/Cargo.toml
-index c56c03d..b98f9c5 100644
---- a/Cargo.toml
-+++ b/Cargo.toml
-@@ -100,6 +100,9 @@ zerocopy = "0.7.35"
- panic = "unwind"
- debug = 2
+@@ -12710,20 +13262,6 @@ dependencies = [
+  "syn 3.0.6",
+ ]
  
-+[patch.crates-io]
-+quinn-udp = { path = "vendor/quinn-udp" }
-+
- [profile.release]
- panic = "abort"
- lto = true
+-[[package]]
+-name = "zip"
+-version = "8.6.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2d04a6b5381502aa6087c94c669499eb1602eb9c5e8198e534de571f7154809b"
+-dependencies = [
+- "crc32fast",
+- "flate2",
+- "indexmap 2.14.2",
+- "memchr",
+- "typed-path",
+- "zopfli",
+-]
+-
+ [[package]]
+ name = "zlib-rs"
+ version = "0.6.8"
+@@ -12736,18 +13274,6 @@ version = "1.0.23"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+ 
+-[[package]]
+-name = "zopfli"
+-version = "0.8.3"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "f05cd8797d63865425ff89b5c4a48804f35ba0ce8d125800027ad6017d2b5249"
+-dependencies = [
+- "bumpalo",
+- "crc32fast",
+- "log",
+- "simd-adler32",
+-]
+-
+ [[package]]
+ name = "zstd"
+ version = "0.14.5"
 diff --git a/easytier-core/Cargo.toml b/easytier-core/Cargo.toml
-index 19cf170..9959c5f 100644
+index e408d3ca0bfc44b32376d6bca5aff8ebc2a8dda6..17c1d65f4892e168ead148029b5fcb478d704e4d 100644
 --- a/easytier-core/Cargo.toml
 +++ b/easytier-core/Cargo.toml
-@@ -33,6 +33,7 @@ cidr = { workspace = true, features = ["serde"] }
- crossbeam.workspace = true
+@@ -37,6 +37,7 @@ crossbeam-utils.workspace = true
  dashmap.workspace = true
  bon.workspace = true
+ hickory-proto = { version = "0.25.2", default-features = false, features = ["text-parsing"] }
 +boringtun = { package = "boringtun-easytier", path = "../vendor/boringtun-easytier", default-features = false, optional = true }
  easytier-proto = { workspace = true, features = ["core"] }
- futures.workspace = true
+ futures = { workspace = true, features = ["std", "async-await"] }
  guarden.workspace = true
-@@ -41,6 +42,7 @@ http-body-util = { workspace = true, optional = true }
+@@ -45,6 +46,7 @@ http-body-util = { workspace = true, optional = true }
  hyper = { workspace = true, features = ["client", "http1"], optional = true }
  hyper-util = { workspace = true, features = ["tokio"], optional = true }
  idna = "1.1"
@@ -1453,7 +1694,7 @@ index 19cf170..9959c5f 100644
  atomic-shim.workspace = true
  ordered_hash_map = "0.6.1"
  parking_lot.workspace = true
-@@ -52,10 +54,13 @@ prost.workspace = true
+@@ -57,11 +59,14 @@ prost.workspace = true
  prost-types.workspace = true
  rand.workspace = true
  quanta.workspace = true
@@ -1461,13 +1702,14 @@ index 19cf170..9959c5f 100644
 +quinn-proto = { version = "0.11.18", default-features = false, features = ["ring"], optional = true }
  ring = { version = "0.17", optional = true }
  rustls = { workspace = true, features = ["ring", "std", "tls12"], optional = true }
+ rustls-platform-verifier = { version = "0.7", optional = true }
  serde = { workspace = true, features = ["derive"] }
  serde_json.workspace = true
 +seahash = { version = "4", optional = true }
  sha2.workspace = true
  smoltcp = { workspace = true, optional = true }
- stun_codec.workspace = true
-@@ -114,6 +119,9 @@ dhcp-ipv4 = []
+ # All core Noise handshakes use 25519_ChaChaPoly_SHA256. Snow's std feature
+@@ -141,6 +146,9 @@ dhcp-ipv6 = []
  public-ipv6-provider = []
  vpn-portal = []
  wrapped-transport = []
@@ -1476,12 +1718,12 @@ index 19cf170..9959c5f 100644
 +mihomo-quic = ["proxy-packet", "dep:quinn", "dep:quinn-proto", "dep:seahash"]
  extended-services = [
      "dhcp-ipv4",
-     "public-ipv6-provider",
+     "dhcp-ipv6",
 diff --git a/easytier-core/src/config/mod.rs b/easytier-core/src/config/mod.rs
-index 4b3e39e..e23bddc 100644
+index 96d21a17f0d26b5a91bf66aeca47bda14f354a6e..883340c4c1d001c84c400a4f54e7b83524c3f4fc 100644
 --- a/easytier-core/src/config/mod.rs
 +++ b/easytier-core/src/config/mod.rs
-@@ -185,7 +185,7 @@ struct NetworkIdentityWithOnlyDigest {
+@@ -260,7 +260,7 @@ struct NetworkIdentityWithOnlyDigest {
      network_secret_digest: Option<NetworkSecretDigest>,
  }
  
@@ -1490,8 +1732,23 @@ index 4b3e39e..e23bddc 100644
      let mut hasher = DefaultHasher::new();
      hasher.write(str1.as_bytes());
      hasher.write(str2.as_bytes());
+diff --git a/easytier-core/src/connectivity/direct/mod.rs b/easytier-core/src/connectivity/direct/mod.rs
+index bc2e220de0cb135a1acf3f5075cd4b9384ab2ff7..f017aa998b3d07350815c89bc51ff4f820ba7c2d 100644
+--- a/easytier-core/src/connectivity/direct/mod.rs
++++ b/easytier-core/src/connectivity/direct/mod.rs
+@@ -240,6 +240,10 @@ where
+         self.run_as_client();
+     }
+ 
++    pub(crate) fn notify_environment_changed(&self) {
++        self.data.stun.update_stun_info();
++    }
++
+     pub fn run_as_server(&self) {
+         self.data
+             .peer_manager
 diff --git a/easytier-core/src/connectivity/protocol/mod.rs b/easytier-core/src/connectivity/protocol/mod.rs
-index f436e54..4baa0e1 100644
+index 88571517667754d16c1c98df1a1e33358ddcc9ab..db19e7ea75977006eefa40c79d99da94f205baac 100644
 --- a/easytier-core/src/connectivity/protocol/mod.rs
 +++ b/easytier-core/src/connectivity/protocol/mod.rs
 @@ -12,6 +12,10 @@ use crate::{
@@ -1505,7 +1762,7 @@ index f436e54..4baa0e1 100644
  
  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
  pub(crate) enum ProtocolTransport {
-@@ -163,24 +167,24 @@ pub struct CoreClientProtocolConfig {
+@@ -177,24 +181,24 @@ pub struct CoreClientProtocolConfig {
  /// that are not yet available in core.
  pub struct CoreClientProtocolUpgrader<TcpSocket> {
      config: CoreClientProtocolConfig,
@@ -1534,7 +1791,7 @@ index f436e54..4baa0e1 100644
          }
      }
  }
-@@ -197,15 +201,15 @@ where
+@@ -211,15 +215,15 @@ where
              "faketcp" => self.config.faketcp,
              _ => self
                  .external
@@ -1554,7 +1811,18 @@ index f436e54..4baa0e1 100644
              .and_then(|external| external.connect_timeout(scheme))
      }
  
-@@ -246,12 +250,9 @@ where
+@@ -228,8 +232,8 @@ where
+             return UdpInterfaceSelection::Session;
+         }
+         self.external
+-            .as_ref()
+-            .filter(|external| external.supports_scheme(scheme))
++            .iter()
++            .find(|external| external.supports_scheme(scheme))
+             .map(|external| external.udp_interface_selection(scheme))
+             .unwrap_or_default()
+     }
+@@ -271,12 +275,9 @@ where
                  requested_url.scheme()
              ),
              scheme => {
@@ -1568,7 +1836,7 @@ index f436e54..4baa0e1 100644
                  external.upgrade_client(connected, requested_url).await
              }
          }
-@@ -282,7 +283,7 @@ pub struct CoreServerProtocolConfig {
+@@ -307,7 +308,7 @@ pub struct CoreServerProtocolConfig {
  /// that are not available in core.
  pub struct CoreServerProtocolUpgrader<TcpSocket> {
      config: CoreServerProtocolConfig,
@@ -1577,7 +1845,7 @@ index f436e54..4baa0e1 100644
      tcp_socket: PhantomData<fn() -> TcpSocket>,
  }
  
-@@ -290,18 +291,18 @@ impl<TcpSocket: 'static> CoreServerProtocolUpgrader<TcpSocket> {
+@@ -315,18 +316,18 @@ impl<TcpSocket: 'static> CoreServerProtocolUpgrader<TcpSocket> {
      pub fn new(config: CoreServerProtocolConfig) -> Self {
          Self {
              config,
@@ -1599,7 +1867,7 @@ index f436e54..4baa0e1 100644
              tcp_socket: PhantomData,
          }
      }
-@@ -318,12 +319,10 @@ impl<TcpSocket: 'static> CoreServerProtocolUpgrader<TcpSocket> {
+@@ -343,12 +344,10 @@ impl<TcpSocket: 'static> CoreServerProtocolUpgrader<TcpSocket> {
      fn external(&self, scheme: &str) -> anyhow::Result<&dyn ServerProtocolUpgrader<TcpSocket>> {
          let external = self
              .external
@@ -1615,7 +1883,7 @@ index f436e54..4baa0e1 100644
      }
  }
  
-@@ -335,15 +334,15 @@ where
+@@ -360,15 +359,15 @@ where
      fn supports_scheme(&self, scheme: &str) -> bool {
          self.supports_core_scheme(scheme).unwrap_or_else(|| {
              self.external
@@ -1635,7 +1903,7 @@ index f436e54..4baa0e1 100644
              .and_then(|external| external.max_pending_tcp_upgrades(scheme))
      }
  
-@@ -627,7 +626,7 @@ mod tests {
+@@ -652,7 +651,7 @@ mod tests {
                  unix: false,
                  faketcp: false,
              },
@@ -1644,7 +1912,7 @@ index f436e54..4baa0e1 100644
          );
  
          assert!(upgrader.supports_scheme("tcp"));
-@@ -741,7 +740,7 @@ mod tests {
+@@ -766,7 +765,7 @@ mod tests {
      async fn core_server_upgrader_owns_builtin_dispatch_and_delegates_external_protocols() {
          let upgrader = CoreServerProtocolUpgrader::with_external(
              CoreServerProtocolConfig::default(),
@@ -1655,7 +1923,7 @@ index f436e54..4baa0e1 100644
          assert!(upgrader.supports_scheme("tcp"));
 diff --git a/easytier-core/src/connectivity/protocol/quic.rs b/easytier-core/src/connectivity/protocol/quic.rs
 new file mode 100644
-index 0000000..b871158
+index 0000000000000000000000000000000000000000..b8711583ae1dc9d4031c44c59b83fe33b35af65c
 --- /dev/null
 +++ b/easytier-core/src/connectivity/protocol/quic.rs
 @@ -0,0 +1,218 @@
@@ -1879,7 +2147,7 @@ index 0000000..b871158
 +}
 diff --git a/easytier-core/src/connectivity/protocol/wireguard.rs b/easytier-core/src/connectivity/protocol/wireguard.rs
 new file mode 100644
-index 0000000..a07c31a
+index 0000000000000000000000000000000000000000..a07c31a63052ab63b6d8d6948a675d44f1e16a74
 --- /dev/null
 +++ b/easytier-core/src/connectivity/protocol/wireguard.rs
 @@ -0,0 +1,216 @@
@@ -2099,9 +2367,426 @@ index 0000000..a07c31a
 +        anyhow::bail!("WireGuard protocol requires a UDP session");
 +    }
 +}
+diff --git a/easytier-core/src/connectivity/stun/collector.rs b/easytier-core/src/connectivity/stun/collector.rs
+index d715cce903b0069be6f76f7aa15cfb717bcd500b..6a348601779b90b703d617fcd44abd7b88aff43f 100644
+--- a/easytier-core/src/connectivity/stun/collector.rs
++++ b/easytier-core/src/connectivity/stun/collector.rs
+@@ -91,7 +91,7 @@ where
+     tcp_nat_test_result: Arc<RwLock<Option<StunNatTypeDetectResult>>>,
+     public_ipv6: Arc<RwLock<Option<Ipv6Addr>>>,
+     nat_test_result_time: Arc<RwLock<i64>>,
+-    redetect_notify: Arc<tokio::sync::Notify>,
++    redetect_revision: tokio::sync::watch::Sender<u64>,
+     tasks: Mutex<JoinSet<()>>,
+     started: AtomicBool,
+ }
+@@ -163,7 +163,7 @@ where
+             tcp_nat_test_result: Arc::new(RwLock::new(None)),
+             public_ipv6: Arc::new(RwLock::new(None)),
+             nat_test_result_time: Arc::new(RwLock::new(unix_timestamp())),
+-            redetect_notify: Arc::new(tokio::sync::Notify::new()),
++            redetect_revision: tokio::sync::watch::channel(0).0,
+             tasks: Mutex::new(JoinSet::new()),
+             started: AtomicBool::new(false),
+         }
+@@ -291,9 +291,10 @@ where
+         let stun_servers = self.stun_servers.clone();
+         let udp_nat_test_result = self.udp_nat_test_result.clone();
+         let nat_test_time = self.nat_test_result_time.clone();
+-        let redetect_notify = self.redetect_notify.clone();
++        let mut redetect = self.redetect_revision.subscribe();
+         self.tasks.lock().unwrap().spawn(async move {
+             loop {
++                let revision = *redetect.borrow_and_update();
+                 let servers = sampled_servers(&stun_servers.read().unwrap());
+                 let detector = UdpNatTypeDetector::new(
+                     runtime.clone(),
+@@ -302,40 +303,55 @@ where
+                     servers,
+                     1,
+                 );
+-                let mut result = detector.detect_nat_type(0).await;
+-                tracing::debug!(?result, "finish udp nat type detect");
+-
+-                let nat_type = result
+-                    .as_ref()
+-                    .map(StunNatTypeDetectResult::nat_type)
+-                    .unwrap_or(NatType::Unknown);
+-                if nat_type == NatType::Symmetric {
+-                    let old_result = result.as_mut().unwrap();
+-                    tracing::debug!(?old_result, "start get extra bind result");
+-                    for server in old_result.collect_available_stun_server() {
+-                        let extra = detector.get_extra_bind_result(0, server).await;
+-                        tracing::debug!(?extra, "finish udp nat type detect with another port");
+-                        if let Ok(response) = extra {
+-                            old_result.extra_bind_test = Some(response);
+-                            break;
++                let detection = async {
++                    let mut result = detector.detect_nat_type(0).await;
++                    tracing::debug!(?result, "finish udp nat type detect");
++                    let nat_type = result
++                        .as_ref()
++                        .map(StunNatTypeDetectResult::nat_type)
++                        .unwrap_or(NatType::Unknown);
++                    if nat_type == NatType::Symmetric {
++                        let old_result = result.as_mut().unwrap();
++                        tracing::debug!(?old_result, "start get extra bind result");
++                        for server in old_result.collect_available_stun_server() {
++                            let extra = detector.get_extra_bind_result(0, server).await;
++                            tracing::debug!(?extra, "finish udp nat type detect with another port");
++                            if let Ok(response) = extra {
++                                old_result.extra_bind_test = Some(response);
++                                break;
++                            }
+                         }
+                     }
+-                }
++                    (result, nat_type)
++                };
++                let (result, nat_type) = tokio::select! {
++                    biased;
++                    _ = redetect.changed() => continue,
++                    result = detection => result,
++                };
+ 
+                 let mut sleep_sec = 10;
+-                if let Ok(result) = result {
+-                    *nat_test_time.write().unwrap() = unix_timestamp();
+-                    let completed_extra_test = result.extra_bind_test.is_some();
+-                    *udp_nat_test_result.write().unwrap() = Some(result);
+-                    if nat_type != NatType::Unknown
+-                        && (nat_type != NatType::Symmetric || completed_extra_test)
+-                    {
+-                        sleep_sec = 600;
++                {
++                    // Keep publication ordered against invalidation, including
++                    // native runtimes that can update from another thread.
++                    let current = redetect.borrow();
++                    if *current != revision {
++                        continue;
++                    }
++                    if let Ok(result) = result {
++                        *nat_test_time.write().unwrap() = unix_timestamp();
++                        let completed_extra_test = result.extra_bind_test.is_some();
++                        *udp_nat_test_result.write().unwrap() = Some(result);
++                        if nat_type != NatType::Unknown
++                            && (nat_type != NatType::Symmetric || completed_extra_test)
++                        {
++                            sleep_sec = 600;
++                        }
+                     }
+                 }
+ 
+                 tokio::select! {
+-                    _ = redetect_notify.notified() => {}
++                    _ = redetect.changed() => {}
+                     _ = crate::foundation::time::sleep(Duration::from_secs(sleep_sec)) => {}
+                 }
+             }
+@@ -347,9 +363,10 @@ where
+         let tcp_stun_servers = self.tcp_stun_servers.clone();
+         let tcp_nat_test_result = self.tcp_nat_test_result.clone();
+         let nat_test_time = self.nat_test_result_time.clone();
+-        let redetect_notify = self.redetect_notify.clone();
++        let mut redetect = self.redetect_revision.subscribe();
+         self.tasks.lock().unwrap().spawn(async move {
+             loop {
++                let revision = *redetect.borrow_and_update();
+                 let servers = sampled_servers(&tcp_stun_servers.read().unwrap());
+                 let detector = TcpNatTypeDetector::new(
+                     runtime.clone(),
+@@ -358,21 +375,31 @@ where
+                     servers,
+                     1,
+                 );
+-                let result = detector.detect_nat_type(0).await;
++                let result = tokio::select! {
++                    biased;
++                    _ = redetect.changed() => continue,
++                    result = detector.detect_nat_type(0) => result,
++                };
+                 tracing::debug!(?result, "finish tcp nat type detect");
+ 
+                 let mut sleep_sec = 10;
+-                if let Ok(result) = result {
+-                    *nat_test_time.write().unwrap() = unix_timestamp();
+-                    let nat_type = result.nat_type();
+-                    *tcp_nat_test_result.write().unwrap() = Some(result);
+-                    if nat_type != NatType::Unknown {
+-                        sleep_sec = 600;
++                {
++                    let current = redetect.borrow();
++                    if *current != revision {
++                        continue;
++                    }
++                    if let Ok(result) = result {
++                        *nat_test_time.write().unwrap() = unix_timestamp();
++                        let nat_type = result.nat_type();
++                        *tcp_nat_test_result.write().unwrap() = Some(result);
++                        if nat_type != NatType::Unknown {
++                            sleep_sec = 600;
++                        }
+                     }
+                 }
+ 
+                 tokio::select! {
+-                    _ = redetect_notify.notified() => {}
++                    _ = redetect.changed() => {}
+                     _ = crate::foundation::time::sleep(Duration::from_secs(sleep_sec)) => {}
+                 }
+             }
+@@ -385,28 +412,41 @@ where
+         let stun_servers_v6 = self.stun_servers_v6.clone();
+         let tcp_stun_servers_v6 = self.tcp_stun_servers_v6.clone();
+         let public_ipv6 = self.public_ipv6.clone();
+-        let redetect_notify = self.redetect_notify.clone();
++        let mut redetect = self.redetect_revision.subscribe();
+         self.tasks.lock().unwrap().spawn(async move {
+             loop {
++                let revision = *redetect.borrow_and_update();
+                 let servers = stun_servers_v6.read().unwrap().clone();
+-                let mut ip = Self::get_public_ipv6(
+-                    runtime.clone(),
+-                    dns.clone(),
+-                    udp_socket_context.clone(),
+-                    &servers,
+-                )
+-                .await;
+-                if ip.is_none() && !tcp_stun_servers_v6.is_empty() {
+-                    ip = Self::get_tcp_public_ipv6(
++                let detection = async {
++                    let mut ip = Self::get_public_ipv6(
+                         runtime.clone(),
+                         dns.clone(),
+-                        tcp_socket_context.clone(),
+-                        &tcp_stun_servers_v6,
++                        udp_socket_context.clone(),
++                        &servers,
+                     )
+                     .await;
+-                }
+-                if let Some(ip) = ip {
+-                    *public_ipv6.write().unwrap() = Some(ip);
++                    if ip.is_none() && !tcp_stun_servers_v6.is_empty() {
++                        ip = Self::get_tcp_public_ipv6(
++                            runtime.clone(),
++                            dns.clone(),
++                            tcp_socket_context.clone(),
++                            &tcp_stun_servers_v6,
++                        )
++                        .await;
++                    }
++                    ip
++                };
++                let result = tokio::select! {
++                    biased;
++                    _ = redetect.changed() => continue,
++                    result = detection => result,
++                };
++                {
++                    let current = redetect.borrow();
++                    if *current != revision {
++                        continue;
++                    }
++                    *public_ipv6.write().unwrap() = result;
+                 }
+ 
+                 let sleep_sec = if public_ipv6.read().unwrap().is_none() {
+@@ -415,7 +455,7 @@ where
+                     360
+                 };
+                 tokio::select! {
+-                    _ = redetect_notify.notified() => {}
++                    _ = redetect.changed() => {}
+                     _ = crate::foundation::time::sleep(Duration::from_secs(sleep_sec)) => {}
+                 }
+             }
+@@ -533,7 +573,13 @@ where
+     }
+ 
+     fn update_stun_info(&self) {
+-        self.redetect_notify.notify_waiters();
++        self.redetect_revision.send_modify(|revision| {
++            *self.udp_nat_test_result.write().unwrap() = None;
++            *self.tcp_nat_test_result.write().unwrap() = None;
++            *self.public_ipv6.write().unwrap() = None;
++            *self.nat_test_result_time.write().unwrap() = 0;
++            *revision += 1;
++        });
+     }
+ }
+ 
+@@ -613,7 +659,7 @@ mod tests {
+     };
+ 
+     use bytecodec::{DecodeExt as _, EncodeExt as _};
+-    use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
++    use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+ 
+     use crate::host::dns::{DnsQuery, DnsRecordResolver, DnsResolver, DnsSrvRecord};
+     use crate::socket::{
+@@ -716,6 +762,9 @@ mod tests {
+     #[derive(Default)]
+     struct MockRuntime {
+         udp_binds: Mutex<Vec<UdpBindOptions>>,
++        tcp_connects: std::sync::atomic::AtomicUsize,
++        generation: std::sync::atomic::AtomicUsize,
++        stall_probes: AtomicBool,
+     }
+ 
+     #[async_trait]
+@@ -723,10 +772,32 @@ mod tests {
+         type Socket = MockUdpSocket;
+ 
+         async fn bind_udp(&self, options: UdpBindOptions) -> anyhow::Result<Arc<Self::Socket>> {
++            let ipv6 = options.context.ip_version == IpVersion::V6;
+             self.udp_binds.lock().unwrap().push(options);
++            if self.stall_probes.load(Ordering::SeqCst) {
++                std::future::pending::<()>().await;
++            }
++            let generation = self.generation.load(Ordering::SeqCst);
++            let (local_addr, mapped_addr) = if ipv6 {
++                (
++                    "[::]:40000".parse().unwrap(),
++                    SocketAddr::new(
++                        Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 10 + generation as u16).into(),
++                        40123,
++                    ),
++                )
++            } else {
++                (
++                    "0.0.0.0:40000".parse().unwrap(),
++                    SocketAddr::new(
++                        Ipv4Addr::new(198, 51, 100, 10 + generation as u8).into(),
++                        40123,
++                    ),
++                )
++            };
+             Ok(Arc::new(MockUdpSocket {
+-                local_addr: "0.0.0.0:40000".parse().unwrap(),
+-                mapped_addr: "198.51.100.10:40123".parse().unwrap(),
++                local_addr,
++                mapped_addr,
+                 responses: Mutex::new(VecDeque::new()),
+                 response_ready: tokio::sync::Notify::new(),
+             }))
+@@ -738,7 +809,36 @@ mod tests {
+         type Socket = MockTcpSocket;
+ 
+         async fn connect_tcp(&self, _options: TcpConnectOptions) -> anyhow::Result<Self::Socket> {
+-            anyhow::bail!("TCP is not used by this test")
++            self.tcp_connects.fetch_add(1, Ordering::SeqCst);
++            if self.stall_probes.load(Ordering::SeqCst) {
++                std::future::pending::<()>().await;
++            }
++            let generation = self.generation.load(Ordering::SeqCst);
++            let (client, mut server) = tokio::io::duplex(256);
++            tokio::spawn(async move {
++                let mut header = [0; 20];
++                server.read_exact(&mut header).await.unwrap();
++                let request = MessageDecoder::<Attribute>::new()
++                    .decode_from_bytes(&header)
++                    .unwrap()
++                    .unwrap();
++                let mut response = Message::<Attribute>::new(
++                    MessageClass::SuccessResponse,
++                    BINDING,
++                    request.transaction_id(),
++                );
++                response.add_attribute(Attribute::XorMappedAddress(XorMappedAddress::new(
++                    SocketAddr::new(
++                        Ipv4Addr::new(198, 51, 100, 10 + generation as u8).into(),
++                        40123,
++                    ),
++                )));
++                let bytes = MessageEncoder::new()
++                    .encode_into_bytes(response)
++                    .unwrap();
++                server.write_all(&bytes).await.unwrap();
++            });
++            Ok(MockTcpSocket(client))
+         }
+     }
+ 
+@@ -833,4 +933,75 @@ mod tests {
+             Some("instance-a")
+         );
+     }
++
++    #[tokio::test]
++    async fn environment_change_invalidates_observations_and_interrupts_all_stun_probes() {
++        let runtime = Arc::new(MockRuntime::default());
++        let servers = vec!["192.0.2.1:3478".to_owned(), "192.0.2.2:3478".to_owned()];
++        let collector = StunInfoCollector::new(
++            runtime.clone(),
++            Arc::new(MockDns),
++            SocketContext::default(),
++            servers.clone(),
++            servers,
++            vec!["[2001:db8::ff]:3478".to_owned()],
++        );
++        collector.get_stun_info();
++        tokio::time::timeout(Duration::from_secs(2), async {
++            loop {
++                let info = collector.get_stun_info();
++                if collector.udp_nat_test_result.read().unwrap().is_some()
++                    && collector.tcp_nat_test_result.read().unwrap().is_some()
++                    && collector.public_ipv6.read().unwrap().is_some()
++                {
++                    assert_eq!(info.public_ip, vec!["198.51.100.10", "2001:db8::a"]);
++                    break;
++                }
++                tokio::task::yield_now().await;
++            }
++        })
++        .await
++        .expect("initial UDP, TCP and IPv6 detection must complete");
++
++        let previous_udp = runtime.udp_binds.lock().unwrap().len();
++        let previous_tcp = runtime.tcp_connects.load(Ordering::SeqCst);
++        runtime.stall_probes.store(true, Ordering::SeqCst);
++        runtime.generation.store(1, Ordering::SeqCst);
++        collector.update_stun_info();
++        let invalidated = collector.get_stun_info();
++        assert!(invalidated.public_ip.is_empty());
++        assert_eq!(invalidated.udp_nat_type, NatType::Unknown as i32);
++        assert_eq!(invalidated.tcp_nat_type, NatType::Unknown as i32);
++        tokio::time::timeout(Duration::from_secs(2), async {
++            loop {
++                if runtime.udp_binds.lock().unwrap().len() >= previous_udp + 2
++                    && runtime.tcp_connects.load(Ordering::SeqCst) > previous_tcp
++                {
++                    break;
++                }
++                tokio::task::yield_now().await;
++            }
++        })
++        .await
++        .expect("environment change must wake sleeping UDP, TCP and IPv6 routines");
++
++        runtime.generation.store(2, Ordering::SeqCst);
++        runtime.stall_probes.store(false, Ordering::SeqCst);
++        collector.update_stun_info();
++        tokio::time::timeout(Duration::from_secs(2), async {
++            loop {
++                let info = collector.get_stun_info();
++                if collector.udp_nat_test_result.read().unwrap().is_some()
++                    && collector.tcp_nat_test_result.read().unwrap().is_some()
++                    && collector.public_ipv6.read().unwrap().is_some()
++                {
++                    assert_eq!(info.public_ip, vec!["198.51.100.12", "2001:db8::c"]);
++                    break;
++                }
++                tokio::task::yield_now().await;
++            }
++        })
++        .await
++        .expect("update during detection must cancel old probes and run the newest revision");
++    }
+ }
 diff --git a/easytier-core/src/gateway/proxy/mihomo_kcp.rs b/easytier-core/src/gateway/proxy/mihomo_kcp.rs
 new file mode 100644
-index 0000000..e7623cc
+index 0000000000000000000000000000000000000000..e7623ccbe4492e7a432358c527d05dca40c9bdc7
 --- /dev/null
 +++ b/easytier-core/src/gateway/proxy/mihomo_kcp.rs
 @@ -0,0 +1,308 @@
@@ -2415,7 +3100,7 @@ index 0000000..e7623cc
 +}
 diff --git a/easytier-core/src/gateway/proxy/mihomo_quic.rs b/easytier-core/src/gateway/proxy/mihomo_quic.rs
 new file mode 100644
-index 0000000..c88055e
+index 0000000000000000000000000000000000000000..c88055e5d7ced1b20834a63b8b8c31b1ddab3a86
 --- /dev/null
 +++ b/easytier-core/src/gateway/proxy/mihomo_quic.rs
 @@ -0,0 +1,474 @@
@@ -2894,7 +3579,7 @@ index 0000000..c88055e
 +    }
 +}
 diff --git a/easytier-core/src/gateway/proxy/mod.rs b/easytier-core/src/gateway/proxy/mod.rs
-index a3135ab..7b3aed7 100644
+index a3135abb2fddfd1ca48bd99fdb570561b435fe95..7b3aed721fc3a25bc8361d850ecd8d09b2d28898 100644
 --- a/easytier-core/src/gateway/proxy/mod.rs
 +++ b/easytier-core/src/gateway/proxy/mod.rs
 @@ -1,6 +1,10 @@
@@ -2909,7 +3594,7 @@ index a3135ab..7b3aed7 100644
  pub(crate) mod proxy_acl;
  #[cfg(feature = "proxy-packet")]
 diff --git a/easytier-core/src/host/socket/factory.rs b/easytier-core/src/host/socket/factory.rs
-index e78ef8a..abadd4a 100644
+index e78ef8a23235987fe1ae508169a441d0a8cad260..abadd4ab660de5de0b5536651b1a1a50b4cbc545 100644
 --- a/easytier-core/src/host/socket/factory.rs
 +++ b/easytier-core/src/host/socket/factory.rs
 @@ -88,7 +88,7 @@ where
@@ -2931,8 +3616,26 @@ index e78ef8a..abadd4a 100644
          Ok(self.runtime.tcp_stream(
              self.backend.clone(),
              result.handle,
+diff --git a/easytier-core/src/instance/mod.rs b/easytier-core/src/instance/mod.rs
+index 17a7be8fc846f732ff33384e46ea0b5e05632e9b..10668b834d97a68705fefca70f6567c81f0bdeaf 100644
+--- a/easytier-core/src/instance/mod.rs
++++ b/easytier-core/src/instance/mod.rs
+@@ -919,6 +919,13 @@ where
+         CoreInstanceState::from_u8(self.state.load(Ordering::Acquire))
+     }
+ 
++    /// Refreshes existing NAT observations after the Host publishes new facts.
++    pub fn notify_environment_changed(&self) {
++        if let Some(direct) = &self.direct {
++            direct.notify_environment_changed();
++        }
++    }
++
+     /// Returns the peer manager for tunnels accepted outside this instance's
+     /// regular listener path, such as the shared Web listener.
+     pub fn peer_manager(&self) -> &Arc<PeerManagerCore> {
 diff --git a/easytier-core/src/listener/mod.rs b/easytier-core/src/listener/mod.rs
-index e59247b..723e55c 100644
+index 8d120a60b96ed43fe13dc957507d47e1a86b61e3..54ec02cea536fe32f6c132a9e43ac1dd09ad68dc 100644
 --- a/easytier-core/src/listener/mod.rs
 +++ b/easytier-core/src/listener/mod.rs
 @@ -15,13 +15,7 @@ use crate::{
@@ -2951,7 +3654,7 @@ index e59247b..723e55c 100644
  pub mod transport;
  
 diff --git a/easytier-core/src/listener/plan.rs b/easytier-core/src/listener/plan.rs
-index 6d044ed..9f35703 100644
+index 708104acaa6082c81b341035b3d400889ab997db..97b8f20c8fcf00bc4fc71bc48029d572cf6ad63c 100644
 --- a/easytier-core/src/listener/plan.rs
 +++ b/easytier-core/src/listener/plan.rs
 @@ -147,7 +147,11 @@ where
@@ -2967,9 +3670,402 @@ index 6d044ed..9f35703 100644
              schemes = schemes.support(scheme, kind);
          }
      }
+diff --git a/easytier-core/src/management/forwarded_rpc.rs b/easytier-core/src/management/forwarded_rpc.rs
+index cd3c5bcd46f49653c00a493eecbe3dc9f87889e8..f61eba5d9e7fc37e1c3829574ed219eae6528192 100644
+--- a/easytier-core/src/management/forwarded_rpc.rs
++++ b/easytier-core/src/management/forwarded_rpc.rs
+@@ -7,7 +7,12 @@ use crate::{
+     proto::{
+         api::{
+             config::ConfigRpcDescriptor,
+-            instance::{ConnectorManageRpcDescriptor, PeerManageRpcDescriptor},
++            instance::{
++                AclManageRpcDescriptor, ConnectorManageRpcDescriptor,
++                CredentialManageRpcDescriptor, MappedListenerManageRpcDescriptor,
++                PeerManageRpcDescriptor, PortForwardManageRpcDescriptor,
++                StatsRpcDescriptor, TcpProxyRpcDescriptor, VpnPortalRpcDescriptor,
++            },
+         },
+         rpc_types::{
+             controller::BaseController,
+@@ -92,6 +97,34 @@ pub(crate) fn register_forwarded_instance_management_rpc<F>(
+         ForwardedManagementHandler::<F, ConnectorManageRpcDescriptor>::new(forwarder.clone()),
+         "",
+     );
++    registry.register(
++        ForwardedManagementHandler::<F, CredentialManageRpcDescriptor>::new(forwarder.clone()),
++        "",
++    );
++    registry.register(
++        ForwardedManagementHandler::<F, MappedListenerManageRpcDescriptor>::new(forwarder.clone()),
++        "",
++    );
++    registry.register(
++        ForwardedManagementHandler::<F, VpnPortalRpcDescriptor>::new(forwarder.clone()),
++        "",
++    );
++    registry.register(
++        ForwardedManagementHandler::<F, TcpProxyRpcDescriptor>::new(forwarder.clone()),
++        "",
++    );
++    registry.register(
++        ForwardedManagementHandler::<F, AclManageRpcDescriptor>::new(forwarder.clone()),
++        "",
++    );
++    registry.register(
++        ForwardedManagementHandler::<F, PortForwardManageRpcDescriptor>::new(forwarder.clone()),
++        "",
++    );
++    registry.register(
++        ForwardedManagementHandler::<F, StatsRpcDescriptor>::new(forwarder.clone()),
++        "",
++    );
+     registry.register(
+         ForwardedManagementHandler::<F, ConfigRpcDescriptor>::new(forwarder),
+         "",
+@@ -130,6 +163,18 @@ mod tests {
+             "api.instance.PeerManageRpc.ListPeer",
+             "api.instance.ConnectorManageRpc.ListConnector",
+             "api.config.ConfigRpc.GetConfig",
++            "api.instance.CredentialManageRpc.GenerateCredential",
++            "api.instance.CredentialManageRpc.UpsertCredential",
++            "api.instance.CredentialManageRpc.RevokeCredential",
++            "api.instance.CredentialManageRpc.ListCredentials",
++            "api.instance.MappedListenerManageRpc.ListMappedListener",
++            "api.instance.VpnPortalRpc.GetVpnPortalInfo",
++            "api.instance.TcpProxyRpc.ListTcpProxyEntry",
++            "api.instance.AclManageRpc.GetAclStats",
++            "api.instance.AclManageRpc.GetWhitelist",
++            "api.instance.PortForwardManageRpc.ListPortForward",
++            "api.instance.StatsRpc.GetStats",
++            "api.instance.StatsRpc.GetPrometheusStats",
+         ];
+         for (index, full_method_name) in methods.into_iter().enumerate() {
+             let descriptor = registry
+diff --git a/easytier-core/src/management/instance_rpc/full.rs b/easytier-core/src/management/instance_rpc/full.rs
+index 7b698e5c64a22591491b141efaecf232b28b325b..0d3f95ea772ed725ea22cdb477b4748ce71e9b04 100644
+--- a/easytier-core/src/management/instance_rpc/full.rs
++++ b/easytier-core/src/management/instance_rpc/full.rs
+@@ -37,7 +37,7 @@ use crate::{
+     },
+ };
+ 
+-use super::InstanceManagementRpc;
++use super::{InstanceManagementRpc, ReadOnlyInstanceResolver, ResolvedInstanceManagementRpc};
+ use crate::management::{full::packet_proxy, resolve_instance};
+ 
+ /// Dispatches the JSON form of an Instance-targeted management RPC without
+@@ -114,10 +114,9 @@ fn credential_info_to_api(info: CoreCredentialInfo) -> CredentialInfo {
+ }
+ 
+ #[async_trait::async_trait]
+-impl<F, H> MappedListenerManageRpc for InstanceManagementRpc<F>
++impl<R> MappedListenerManageRpc for ResolvedInstanceManagementRpc<R>
+ where
+-    F: InstanceFactory<Instance = CoreInstance<H>>,
+-    H: CoreInstanceHost,
++    R: ReadOnlyInstanceResolver,
+ {
+     type Controller = BaseController;
+ 
+@@ -184,10 +183,9 @@ fn vpn_portal_info_to_proto(info: PortalInfoSnapshot) -> VpnPortalInfo {
+ }
+ 
+ #[async_trait::async_trait]
+-impl<F, H> VpnPortalRpc for InstanceManagementRpc<F>
++impl<R> VpnPortalRpc for ResolvedInstanceManagementRpc<R>
+ where
+-    F: InstanceFactory<Instance = CoreInstance<H>>,
+-    H: CoreInstanceHost,
++    R: ReadOnlyInstanceResolver,
+ {
+     type Controller = BaseController;
+ 
+@@ -207,10 +205,9 @@ where
+ }
+ 
+ #[async_trait::async_trait]
+-impl<F, H> AclManageRpc for InstanceManagementRpc<F>
++impl<R> AclManageRpc for ResolvedInstanceManagementRpc<R>
+ where
+-    F: InstanceFactory<Instance = CoreInstance<H>>,
+-    H: CoreInstanceHost,
++    R: ReadOnlyInstanceResolver,
+ {
+     type Controller = BaseController;
+ 
+@@ -240,10 +237,9 @@ where
+ }
+ 
+ #[async_trait::async_trait]
+-impl<F, H> PortForwardManageRpc for InstanceManagementRpc<F>
++impl<R> PortForwardManageRpc for ResolvedInstanceManagementRpc<R>
+ where
+-    F: InstanceFactory<Instance = CoreInstance<H>>,
+-    H: CoreInstanceHost,
++    R: ReadOnlyInstanceResolver,
+ {
+     type Controller = BaseController;
+ 
+@@ -267,10 +263,9 @@ where
+ }
+ 
+ #[async_trait::async_trait]
+-impl<F, H> StatsRpc for InstanceManagementRpc<F>
++impl<R> StatsRpc for ResolvedInstanceManagementRpc<R>
+ where
+-    F: InstanceFactory<Instance = CoreInstance<H>>,
+-    H: CoreInstanceHost,
++    R: ReadOnlyInstanceResolver,
+ {
+     type Controller = BaseController;
+ 
+@@ -312,10 +307,9 @@ where
+ }
+ 
+ #[async_trait::async_trait]
+-impl<F, H> CredentialManageRpc for InstanceManagementRpc<F>
++impl<R> CredentialManageRpc for ResolvedInstanceManagementRpc<R>
+ where
+-    F: InstanceFactory<Instance = CoreInstance<H>>,
+-    H: CoreInstanceHost,
++    R: ReadOnlyInstanceResolver,
+ {
+     type Controller = BaseController;
+ 
+@@ -432,7 +426,140 @@ mod tests {
+     use std::net::Ipv4Addr;
+ 
+     use super::*;
+-    use crate::gateway::vpn_portal::PortalClientInfoSnapshot;
++    use crate::{
++        config::toml::{NetworkIdentity, TomlConfig},
++        gateway::vpn_portal::PortalClientInfoSnapshot,
++        host::testkit::{TestDns, TestHost},
++        instance::CoreHostAdapters,
++        process_runtime::CoreProcessRuntime,
++    };
++    use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
++
++    #[derive(Clone)]
++    struct CredentialTestResolver(Arc<CoreInstance<TestHost>>);
++
++    impl ReadOnlyInstanceResolver for CredentialTestResolver {
++        type Host = TestHost;
++
++        fn resolve(
++            &self,
++            identifier: Option<&easytier_proto::api::instance::InstanceIdentifier>,
++        ) -> rpc_types::error::Result<Arc<CoreInstance<TestHost>>> {
++            super::super::validate_bound_identifier(
++                identifier,
++                self.0.instance_id(),
++                self.0.instance_name(),
++            )?;
++            Ok(self.0.clone())
++        }
++    }
++
++    fn credential_rpc(
++        network_secret: Option<&str>,
++    ) -> ResolvedInstanceManagementRpc<CredentialTestResolver> {
++        let config = TomlConfig::default();
++        config.set_network_identity(NetworkIdentity {
++            network_name: "credential-rpc".to_owned(),
++            network_secret: network_secret.map(str::to_owned),
++            network_secret_digest: None,
++        });
++        if network_secret.is_none() {
++            let private_key = x25519_dalek::StaticSecret::from([7_u8; 32]);
++            let public_key = x25519_dalek::PublicKey::from(&private_key);
++            config.set_secure_mode(Some(crate::proto::common::SecureModeConfig {
++                enabled: true,
++                local_private_key: Some(BASE64_STANDARD.encode(private_key.to_bytes())),
++                local_public_key: Some(BASE64_STANDARD.encode(public_key.as_bytes())),
++            }));
++        }
++        let (packet_sink, _packet_receiver) = tokio::sync::mpsc::channel::<Vec<u8>>(16);
++        let instance = CoreInstance::from_toml(
++            config,
++            CoreHostAdapters::new(
++                Arc::new(TestHost::default()),
++                Arc::new(TestDns),
++                Arc::new(packet_sink),
++                CoreProcessRuntime::new(),
++            ),
++        )
++        .unwrap();
++        ResolvedInstanceManagementRpc {
++            resolver: CredentialTestResolver(instance),
++            config_patch_persistence: None,
++        }
++    }
++
++    #[tokio::test]
++    async fn credential_rpc_supports_memory_storage_and_preserves_admin_permission() {
++        let rpc = credential_rpc(Some("admin-secret"));
++        let generated = rpc
++            .generate_credential(
++                BaseController::default(),
++                GenerateCredentialRequest {
++                    credential_id: Some("memory".to_owned()),
++                    groups: vec!["ops".to_owned()],
++                    ttl_seconds: 3600,
++                    reusable: Some(false),
++                    ..Default::default()
++                },
++            )
++            .await
++            .unwrap();
++        assert_eq!(generated.credential_id, "memory");
++        assert!(!generated.credential_secret.is_empty());
++        let updated = rpc
++            .upsert_credential(
++                BaseController::default(),
++                UpsertCredentialRequest {
++                    credential_id: generated.credential_id.clone(),
++                    credential_secret: generated.credential_secret,
++                    groups: vec!["updated".to_owned()],
++                    expiry_unix: generated.expiry_unix,
++                    reusable: Some(true),
++                    ..Default::default()
++                },
++            )
++            .await
++            .unwrap();
++        assert!(updated.changed);
++        let listed = rpc
++            .list_credentials(BaseController::default(), ListCredentialsRequest::default())
++            .await
++            .unwrap();
++        assert_eq!(listed.credentials.len(), 1);
++        assert_eq!(listed.credentials[0].groups, vec!["updated"]);
++        assert_eq!(listed.credentials[0].reusable, Some(true));
++        let revoked = rpc
++            .revoke_credential(
++                BaseController::default(),
++                RevokeCredentialRequest {
++                    credential_id: generated.credential_id,
++                    ..Default::default()
++                },
++            )
++            .await
++            .unwrap();
++        assert!(revoked.success);
++        assert!(
++            rpc.list_credentials(BaseController::default(), ListCredentialsRequest::default())
++                .await
++                .unwrap()
++                .credentials
++                .is_empty()
++        );
++
++        let error = credential_rpc(None)
++            .generate_credential(
++                BaseController::default(),
++                GenerateCredentialRequest {
++                    ttl_seconds: 3600,
++                    ..Default::default()
++                },
++            )
++            .await
++            .unwrap_err();
++        assert!(error.to_string().contains("only admin nodes"));
++    }
+ 
+     #[test]
+     #[allow(deprecated)]
+diff --git a/easytier-core/src/management/instance_rpc/packet_proxy.rs b/easytier-core/src/management/instance_rpc/packet_proxy.rs
+index c6cee3433b179cc7679e9d797fd399ec9d118cbc..a158495599afeb0176f23fd9e48385eac656e66f 100644
+--- a/easytier-core/src/management/instance_rpc/packet_proxy.rs
++++ b/easytier-core/src/management/instance_rpc/packet_proxy.rs
+@@ -19,6 +19,7 @@ use crate::{
+     },
+ };
+ 
++use super::{ReadOnlyInstanceResolver, ResolvedInstanceManagementRpc};
+ use super::super::resolve_instance;
+ 
+ #[derive(Clone, Copy)]
+@@ -133,3 +134,38 @@ where
+         })
+     }
+ }
++
++#[async_trait::async_trait]
++impl<R> TcpProxyRpc for ResolvedInstanceManagementRpc<R>
++where
++    R: ReadOnlyInstanceResolver,
++{
++    type Controller = BaseController;
++
++    async fn list_tcp_proxy_entry(
++        &self,
++        _: BaseController,
++        request: ListTcpProxyEntryRequest,
++    ) -> rpc_types::error::Result<ListTcpProxyEntryResponse> {
++        let instance = self.instance(request.instance.as_ref())?;
++        let mut entries: Vec<_> = instance
++            .tcp_proxy_entry_snapshots()
++            .into_iter()
++            .map(|entry| tcp_entry_snapshot_to_api(entry, TcpProxyEntryTransportType::Tcp))
++            .collect();
++        for (transport, transport_type) in [
++            (WrappedTransportKind::Kcp, TcpProxyEntryTransportType::Kcp),
++            (WrappedTransportKind::Quic, TcpProxyEntryTransportType::Quic),
++        ] {
++            for role in [WrappedTransportRole::Source, WrappedTransportRole::Destination] {
++                entries.extend(
++                    instance
++                        .wrapped_tcp_proxy_entry_snapshots(transport, role)
++                        .into_iter()
++                        .map(|entry| tcp_entry_snapshot_to_api(entry, transport_type)),
++                );
++            }
++        }
++        Ok(ListTcpProxyEntryResponse { entries })
++    }
++}
+diff --git a/easytier-core/src/management/mod.rs b/easytier-core/src/management/mod.rs
+index b4ebad8907e94003a41509148a8a5942936a02ac..580519b0ef5679c27ad90a307b1c91f9f966cc41 100644
+--- a/easytier-core/src/management/mod.rs
++++ b/easytier-core/src/management/mod.rs
+@@ -15,9 +15,13 @@ use crate::{
+     instance::{CoreInstance, CoreInstanceHost, manager::InstanceFactory},
+     rpc::service_registry::ServiceRegistry,
+ };
++use easytier_proto::api::instance::{
++    AclManageRpcServer, ConnectorManageRpcServer, CredentialManageRpcServer,
++    MappedListenerManageRpcServer, PeerManageRpcServer, PortForwardManageRpcServer,
++    StatsRpcServer, TcpProxyRpcServer, VpnPortalRpcServer,
++};
+ #[cfg(all(feature = "management", target_os = "wasi"))]
+ use easytier_proto::api::config::ConfigRpcServer;
+-use easytier_proto::api::instance::{ConnectorManageRpcServer, PeerManageRpcServer};
+ 
+ pub use crate::instance::manager::{
+     ConfigFileControl, ConfigFilePermission, DaemonGuard, InstanceManager, ProcessRuntimeProvider,
+@@ -77,6 +81,16 @@ pub(crate) fn register_bound_management_rpc<H>(
+     let rpc = instance_rpc::bound_rpc(instance);
+     registry.register(PeerManageRpcServer::new(rpc.clone()), "");
+     registry.register(ConnectorManageRpcServer::new(rpc.clone()), "");
++    registry.register(MappedListenerManageRpcServer::new(rpc.clone()), "");
++    registry.register(VpnPortalRpcServer::new(rpc.clone()), "");
++    registry.register(TcpProxyRpcServer::new(rpc.clone()), "");
++    registry.register(TcpProxyRpcServer::new(rpc.clone()), "tcp");
++    registry.register(AclManageRpcServer::new(rpc.clone()), "");
++    registry.register(PortForwardManageRpcServer::new(rpc.clone()), "");
++    registry.register(StatsRpcServer::new(rpc.clone()), "");
+     #[cfg(feature = "management")]
+-    registry.register(ConfigRpcServer::new(rpc), "");
++    {
++        registry.register(ConfigRpcServer::new(rpc.clone()), "");
++        registry.register(CredentialManageRpcServer::new(rpc), "");
++    }
+ }
 diff --git a/easytier-core/src/tunnel/mihomo_quic.rs b/easytier-core/src/tunnel/mihomo_quic.rs
 new file mode 100644
-index 0000000..be9e003
+index 0000000000000000000000000000000000000000..be9e003686d0f5d546d23812a079b572bf3f1240
 --- /dev/null
 +++ b/easytier-core/src/tunnel/mihomo_quic.rs
 @@ -0,0 +1,341 @@
@@ -3316,7 +4412,7 @@ index 0000000..be9e003
 +}
 diff --git a/easytier-core/src/tunnel/mihomo_quic_session.rs b/easytier-core/src/tunnel/mihomo_quic_session.rs
 new file mode 100644
-index 0000000..532bcad
+index 0000000000000000000000000000000000000000..532bcadf52d1e1dca37f250a5d0a29efbf3d6e04
 --- /dev/null
 +++ b/easytier-core/src/tunnel/mihomo_quic_session.rs
 @@ -0,0 +1,195 @@
@@ -3516,7 +4612,7 @@ index 0000000..532bcad
 +    }
 +}
 diff --git a/easytier-core/src/tunnel/mod.rs b/easytier-core/src/tunnel/mod.rs
-index 7ccc816..a32c6de 100644
+index 7ccc8168b1ae7fb5d83e5f537e797c8b15bdef27..a32c6de8cc465f7406fe91a1661943bddb731fab 100644
 --- a/easytier-core/src/tunnel/mod.rs
 +++ b/easytier-core/src/tunnel/mod.rs
 @@ -21,6 +21,10 @@ pub mod filter;
@@ -3530,8 +4626,30 @@ index 7ccc816..a32c6de 100644
  pub mod ring;
  pub(crate) mod secure_datagram;
  pub mod stats;
+diff --git a/easytier-core/src/wasi/abi.rs b/easytier-core/src/wasi/abi.rs
+index dba1b505279a93359baa0cb58be5d84ad1452525..2f772a3ee8d5435154b54c649e22cfe612587d1c 100644
+--- a/easytier-core/src/wasi/abi.rs
++++ b/easytier-core/src/wasi/abi.rs
+@@ -29,6 +29,9 @@ pub const HOST_CRYPTO_AUTH_FAILED: i32 = -10;
+ /// Version of the JSON document accepted by `easytier_instance_create`.
+ pub const CORE_INSTANCE_CONFIG_VERSION: u32 = 14;
+ 
++/// Version of process-level dynamic host environment updates.
++pub const ENVIRONMENT_UPDATE_VERSION: u32 = 1;
++
+ /// Version of the JSON document accepted by `easytier_web_client_create`.
+ #[cfg(feature = "management")]
+ pub const WEB_CLIENT_CONFIG_VERSION: u32 = 1;
+@@ -81,6 +84,7 @@ pub const GUEST_EXPORTS: &[&str] = &[
+     "easytier_buffer_alloc",
+     "easytier_buffer_free",
+     "easytier_validate_environment_update",
++    "easytier_environment_update",
+     // Instance lifecycle and external runtime driving.
+     "easytier_instance_create",
+     "easytier_instance_start",
 diff --git a/easytier-core/src/wasi/adapter/mod.rs b/easytier-core/src/wasi/adapter/mod.rs
-index 7ef44d1..1508697 100644
+index 7ef44d17688b1796c16a3a2061fd6f0cf8923934..15086976ec13ddaec2b0b1b53ed7bb951b4b44dd 100644
 --- a/easytier-core/src/wasi/adapter/mod.rs
 +++ b/easytier-core/src/wasi/adapter/mod.rs
 @@ -6,6 +6,8 @@ pub mod event;
@@ -3545,7 +4663,7 @@ index 7ef44d1..1508697 100644
  pub mod tunnel;
 diff --git a/easytier-core/src/wasi/adapter/public_ipv6.rs b/easytier-core/src/wasi/adapter/public_ipv6.rs
 new file mode 100644
-index 0000000..143107d
+index 0000000000000000000000000000000000000000..143107d30184e880b2e3906f05059683bd20a461
 --- /dev/null
 +++ b/easytier-core/src/wasi/adapter/public_ipv6.rs
 @@ -0,0 +1,39 @@
@@ -3589,7 +4707,7 @@ index 0000000..143107d
 +    }
 +}
 diff --git a/easytier-core/src/wasi/adapter/tunnel.rs b/easytier-core/src/wasi/adapter/tunnel.rs
-index 3510406..94ae4a7 100644
+index 3510406959db5970ffa3dc7629a5774cfce4363c..5dee38c49bfa39bd7107f36ab7563e0d50714cb1 100644
 --- a/easytier-core/src/wasi/adapter/tunnel.rs
 +++ b/easytier-core/src/wasi/adapter/tunnel.rs
 @@ -7,7 +7,6 @@ use std::{
@@ -3600,7 +4718,15 @@ index 3510406..94ae4a7 100644
  use std::{fmt, marker::PhantomData};
  
  use crate::{
-@@ -25,7 +24,6 @@ use crate::{
+@@ -19,13 +18,13 @@ use crate::{
+     wasi::{
+         imports::{
+             HOST_PENDING, HOST_TUNNEL_CLOSED, cancel_operation, close, start_tunnel_receive,
+-            start_tunnel_send, take_tunnel_receive, take_tunnel_send,
++            start_tunnel_send, take_tunnel_receive, take_tunnel_send, start_tunnel_bind,
++            take_tunnel_bind, start_tunnel_accept, take_tunnel_accept,
+         },
+         wire::common::{host_error, status},
      },
  };
  
@@ -3608,7 +4734,7 @@ index 3510406..94ae4a7 100644
  use crate::{
      listener::{
          ExternalListenerFactory, ExternalListenerRequest, queue::HostListenerQueue,
-@@ -39,7 +37,6 @@ use crate::connectivity::manual::ExternalTunnelConnector;
+@@ -39,7 +38,6 @@ use crate::connectivity::manual::ExternalTunnelConnector;
  #[cfg(feature = "wasm-host-tunnel-outbound")]
  use crate::wasi::imports::{start_tunnel_connect, take_tunnel_connect};
  
@@ -3616,7 +4742,7 @@ index 3510406..94ae4a7 100644
  const MAX_PENDING_HOST_TUNNELS: usize = 256;
  
  #[derive(Default)]
-@@ -231,11 +228,9 @@ impl ExternalTunnelConnector for WasiHostTunnelConnector {
+@@ -231,11 +229,9 @@ impl ExternalTunnelConnector for WasiHostTunnelConnector {
      }
  }
  
@@ -3628,7 +4754,7 @@ index 3510406..94ae4a7 100644
  pub(crate) struct WasiHostTunnelIngress {
      runtime: crate::host::socket::HostSocketRuntime,
      io: Arc<WasiHostTunnelIo>,
-@@ -243,7 +238,6 @@ pub(crate) struct WasiHostTunnelIngress {
+@@ -243,7 +239,6 @@ pub(crate) struct WasiHostTunnelIngress {
      supported_schemes: Arc<[String]>,
  }
  
@@ -3636,13 +4762,25 @@ index 3510406..94ae4a7 100644
  impl WasiHostTunnelIngress {
      pub(crate) fn new(
          runtime: crate::host::socket::HostSocketRuntime,
-@@ -305,13 +299,11 @@ impl WasiHostTunnelIngress {
+@@ -276,7 +271,8 @@ impl WasiHostTunnelIngress {
+         TcpSocket: VirtualTcpSocket,
+     {
+         Arc::new(WasiHostTunnelListenerFactory {
+-            queue: self.queue.clone(),
++            runtime: self.runtime.clone(),
++            io: self.io.clone(),
+             supported_schemes: self.supported_schemes.clone(),
+         })
+     }
+@@ -305,13 +301,12 @@ impl WasiHostTunnelIngress {
      }
  }
  
 -#[cfg(not(feature = "wasm-host-tunnel-outbound"))]
  struct WasiHostTunnelListenerFactory {
-     queue: Arc<HostTunnelQueue>,
+-    queue: Arc<HostTunnelQueue>,
++    runtime: crate::host::socket::HostSocketRuntime,
++    io: Arc<WasiHostTunnelIo>,
      supported_schemes: Arc<[String]>,
  }
  
@@ -3650,15 +4788,31 @@ index 3510406..94ae4a7 100644
  impl<TcpSocket> ExternalListenerFactory<AcceptedTransport<TcpSocket>>
      for WasiHostTunnelListenerFactory
  where
-@@ -336,7 +328,6 @@ where
+@@ -328,35 +323,36 @@ where
+         request: ExternalListenerRequest,
+     ) -> Box<dyn SocketListener<Accepted = AcceptedTransport<TcpSocket>>> {
+         Box::new(WasiHostTunnelListener {
+-            registered: self.queue.register_listener(),
+-            queue: self.queue.clone(),
++            runtime: self.runtime.clone(),
++            io: self.io.clone(),
++            handle: None,
+             local_url: request.url,
++            socket_context: request.socket_context,
+             tcp_socket: PhantomData,
+         })
      }
  }
  
 -#[cfg(not(feature = "wasm-host-tunnel-outbound"))]
  struct WasiHostTunnelListener<TcpSocket> {
-     registered: bool,
-     queue: Arc<HostTunnelQueue>,
-@@ -344,7 +335,6 @@ struct WasiHostTunnelListener<TcpSocket> {
+-    registered: bool,
+-    queue: Arc<HostTunnelQueue>,
++    runtime: crate::host::socket::HostSocketRuntime,
++    io: Arc<WasiHostTunnelIo>,
++    handle: Option<HostSocketHandle>,
+     local_url: url::Url,
++    socket_context: crate::socket::SocketContext,
      tcp_socket: PhantomData<fn() -> TcpSocket>,
  }
  
@@ -3666,7 +4820,12 @@ index 3510406..94ae4a7 100644
  impl<TcpSocket> fmt::Debug for WasiHostTunnelListener<TcpSocket> {
      fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
          formatter
-@@ -356,7 +346,6 @@ impl<TcpSocket> fmt::Debug for WasiHostTunnelListener<TcpSocket> {
+             .debug_struct("WasiHostTunnelListener")
+             .field("local_url", &self.local_url)
+-            .field("registered", &self.registered)
++            .field("handle", &self.handle)
+             .finish()
+     }
  }
  
  #[async_trait::async_trait]
@@ -3674,22 +4833,121 @@ index 3510406..94ae4a7 100644
  impl<TcpSocket> SocketListener for WasiHostTunnelListener<TcpSocket>
  where
      TcpSocket: VirtualTcpSocket,
-@@ -387,7 +376,6 @@ where
+@@ -364,18 +360,34 @@ where
+     type Accepted = AcceptedTransport<TcpSocket>;
+ 
+     async fn listen(&mut self) -> anyhow::Result<()> {
+-        if !self.registered {
+-            anyhow::bail!("Host Tunnel listener queue is closed");
+-        }
++        let encoded = self.local_url.as_str().as_bytes();
++        let context = crate::wasi::wire::options::encode_socket_context(&self.socket_context)?;
++        let result: BoundTunnelListener = self.runtime.run_operation(
++            self.io.clone(),
++            |_, operation| status("start_tunnel_bind", unsafe {
++                start_tunnel_bind(operation.0, encoded.as_ptr() as u32, encoded.len() as u32,
++                    context.as_ptr() as u32, context.len() as u32)
++            }),
++            |_, operation| take_tunnel_json(operation, take_tunnel_bind),
++            |io, operation| io.cancel_operation(operation),
++        ).await?;
++        self.handle = Some(HostSocketHandle(result.handle));
++        self.local_url = result.local_url;
+         Ok(())
+     }
+ 
+     async fn accept(&mut self) -> anyhow::Result<Self::Accepted> {
+-        let tunnel = self
+-            .queue
+-            .accept()
+-            .await
+-            .ok_or_else(|| anyhow::anyhow!("Host Tunnel listener queue is closed"))?;
++        let handle = self.handle.ok_or_else(|| anyhow::anyhow!("host tunnel listener is not bound"))?;
++        let result: AcceptedTunnel = self.runtime.run_operation(
++            self.io.clone(),
++            |_, operation| status("start_tunnel_accept", unsafe { start_tunnel_accept(handle.0, operation.0) }),
++            |_, operation| take_tunnel_json(operation, take_tunnel_accept),
++            |io, operation| io.cancel_operation(operation),
++        ).await?;
++        let tunnel = crate::tunnel::host_tunnel::new_host_tunnel(
++            self.runtime.clone(), self.io.clone(), HostSocketHandle(result.handle),
++            result.local_url, result.remote_url, result.resolved_remote_url,
++        );
+         Ok(AcceptedTransport::Tunnel {
+             tunnel,
+             local_url: self.local_url.clone(),
+@@ -387,11 +399,36 @@ where
      }
  }
  
 -#[cfg(not(feature = "wasm-host-tunnel-outbound"))]
  impl<TcpSocket> Drop for WasiHostTunnelListener<TcpSocket> {
      fn drop(&mut self) {
-         if self.registered {
+-        if self.registered {
+-            self.queue.unregister_listener();
+-        }
++        if let Some(handle) = self.handle.take() { let _ = self.io.close(handle); }
+     }
+ }
++
++#[derive(serde::Deserialize)]
++struct BoundTunnelListener {
++    handle: u64,
++    local_url: url::Url,
++}
++
++#[derive(serde::Deserialize)]
++struct AcceptedTunnel {
++    handle: u64,
++    local_url: url::Url,
++    remote_url: url::Url,
++    resolved_remote_url: Option<url::Url>,
++}
++
++fn take_tunnel_json<T: serde::de::DeserializeOwned>(
++    operation: HostOperationId,
++    take: unsafe extern "C" fn(u64, u32, u32) -> i32,
++) -> Poll<io::Result<T>> {
++    let length = unsafe { take(operation.0, 0, 0) };
++    if length == HOST_PENDING { return Poll::Pending; }
++    if length < 0 { return Poll::Ready(Err(host_error("take_tunnel_result", length))); }
++    if length > 16 * 1024 { return Poll::Ready(Err(io::Error::new(io::ErrorKind::InvalidData, "host tunnel metadata exceeds limit"))); }
++    let mut buffer = vec![0; length as usize];
++    let copied = unsafe { take(operation.0, buffer.as_mut_ptr() as u32, buffer.len() as u32) };
++    if copied != length { return Poll::Ready(Err(host_error("take_tunnel_result copy", copied))); }
++    Poll::Ready(serde_json::from_slice(&buffer).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err)))
++}
+diff --git a/easytier-core/src/wasi/imports.rs b/easytier-core/src/wasi/imports.rs
+index 361903be46429d948960b1f53d12ade24da9dec2..dfcf2861cae286b9eb835bb99101c0c20519bf09 100644
+--- a/easytier-core/src/wasi/imports.rs
++++ b/easytier-core/src/wasi/imports.rs
+@@ -217,6 +217,18 @@ unsafe extern "C" {
+     /// Reports completion of one host tunnel send.
+     pub(crate) fn take_tunnel_send(operation: u64) -> i32;
+ 
++    #[cfg(feature = "wasm-host-tunnel")]
++    pub(crate) fn start_tunnel_bind(operation: u64, url: u32, url_len: u32, context: u32, context_len: u32) -> i32;
++
++    #[cfg(feature = "wasm-host-tunnel")]
++    pub(crate) fn take_tunnel_bind(operation: u64, result: u32, capacity: u32) -> i32;
++
++    #[cfg(feature = "wasm-host-tunnel")]
++    pub(crate) fn start_tunnel_accept(handle: u64, operation: u64) -> i32;
++
++    #[cfg(feature = "wasm-host-tunnel")]
++    pub(crate) fn take_tunnel_accept(operation: u64, result: u32, capacity: u32) -> i32;
++
+     #[cfg(feature = "wasm-host-tunnel-outbound")]
+     /// Starts opening one outbound host tunnel for the requested URL.
+     pub(crate) fn start_tunnel_connect(operation: u64, url: u32, url_len: u32) -> i32;
 diff --git a/easytier-core/src/wasi/runtime.rs b/easytier-core/src/wasi/runtime.rs
-index 9867560..0a9c1b9 100644
+index 14b98d4ea7cee596d4e500ad0767da2fb96ae918..af19ee118e099faae4c74eb4194aebcd99676db3 100644
 --- a/easytier-core/src/wasi/runtime.rs
 +++ b/easytier-core/src/wasi/runtime.rs
-@@ -45,10 +45,7 @@ pub(super) type WasiCore = crate::instance::CoreInstance<
- 
- pub(super) struct WasiCoreRuntime {
-     socket_runtime: crate::host::socket::HostSocketRuntime,
+@@ -48,10 +48,7 @@ pub(super) struct WasiCoreRuntime {
+     /// stores a new host environment snapshot so connector address caches
+     /// invalidate immediately.
+     environment_epoch: Arc<AtomicU64>,
 -    #[cfg(all(
 -        feature = "wasm-host-tunnel",
 -        not(feature = "wasm-host-tunnel-outbound")
@@ -3698,7 +4956,7 @@ index 9867560..0a9c1b9 100644
      tunnel_ingress: crate::wasi::adapter::tunnel::WasiHostTunnelIngress,
      core: std::sync::Arc<WasiCore>,
  }
-@@ -62,10 +59,7 @@ impl WasiCoreRuntime {
+@@ -65,10 +62,7 @@ impl WasiCoreRuntime {
          self.socket_runtime.notify_completions();
      }
  
@@ -3710,7 +4968,7 @@ index 9867560..0a9c1b9 100644
      pub(super) fn accept_tunnel(
          &self,
          handle: crate::host::socket::HostSocketHandle,
-@@ -74,14 +68,6 @@ impl WasiCoreRuntime {
+@@ -77,14 +71,6 @@ impl WasiCoreRuntime {
          self.tunnel_ingress.accept(handle, metadata)
      }
  
@@ -3725,38 +4983,87 @@ index 9867560..0a9c1b9 100644
  }
  
  pub(super) fn new_wasi_core_runtime(
-@@ -113,7 +99,7 @@ pub(super) fn new_wasi_core_runtime(
+@@ -106,10 +92,9 @@ pub(super) fn new_wasi_core_runtime(
+         },
+     };
+ 
+-    #[cfg(not(feature = "wasm-host-tunnel-outbound"))]
+-    use crate::connectivity::connector_host::new_connector_host_shared;
+-    #[cfg(feature = "wasm-host-tunnel-outbound")]
+-    use crate::connectivity::connector_host::new_connector_host_with_external_tunnel_shared;
++    use crate::connectivity::{
++        composite::ConnectorHostAdapter, connector_host::HostConnectorRuntime,
++    };
+ 
+     let environment = Arc::new(arc_swap::ArcSwap::from_pointee(environment_snapshot));
+     let environment_epoch = Arc::new(AtomicU64::new(0));
+@@ -117,30 +102,27 @@ pub(super) fn new_wasi_core_runtime(
+     let socket_backend = Arc::new(WasiHostSocketBackend::default());
      let environment_io = Arc::new(WasiHostConnectorEnvironmentIo);
      #[cfg(feature = "wasm-host-tunnel")]
-     let host_tunnel_schemes: Arc<[String]> = Arc::from(["ws".to_owned(), "wss".to_owned()]);
+-    let host_tunnel_schemes: Arc<[String]> = Arc::from(["ws".to_owned(), "wss".to_owned()]);
 -    #[cfg(feature = "wasm-host-tunnel-outbound")]
++    let host_tunnel_schemes: Arc<[String]> = Arc::from(["ws".to_owned(), "wss".to_owned(), "faketcp".to_owned()]);
 +    #[cfg(feature = "wasm-host-tunnel")]
      let tunnel_io = Arc::new(crate::wasi::adapter::tunnel::WasiHostTunnelIo::default());
-     let connector_runtime = HostConnectorRuntime::new(
+-    #[cfg(feature = "wasm-host-tunnel-outbound")]
+-    let host = Arc::new(new_connector_host_with_external_tunnel_shared(
++    let connector_runtime = HostConnectorRuntime::new(
          socket_runtime.clone(),
-@@ -125,11 +111,13 @@ pub(super) fn new_wasi_core_runtime(
-     let connector_runtime = connector_runtime.with_external_tunnel_connector(
+         socket_backend,
+         environment.clone(),
+         environment_io,
++    ).with_environment_epoch(environment_epoch.clone());
++    #[cfg(feature = "wasm-host-tunnel-outbound")]
++    let connector_runtime = connector_runtime.with_external_tunnel_connector(
          Arc::new(crate::wasi::adapter::tunnel::WasiHostTunnelConnector::new(
              socket_runtime.clone(),
 -            tunnel_io,
 +            tunnel_io.clone(),
              host_tunnel_schemes.clone(),
          )),
-     );
-     let connector_runtime = Arc::new(connector_runtime);
+-        environment_epoch.clone(),
+-    ));
+-    #[cfg(not(feature = "wasm-host-tunnel-outbound"))]
+-    let host = Arc::new(new_connector_host_shared(
+-        socket_runtime.clone(),
+-        socket_backend,
+-        environment.clone(),
+-        environment_io,
+-        environment_epoch.clone(),
+-    ));
++    );
++    let connector_runtime = Arc::new(connector_runtime);
 +    #[cfg(feature = "public-ipv6-provider")]
 +    let public_ipv6_host = Arc::new(crate::wasi::adapter::public_ipv6::WasiHostPublicIpv6::new(connector_runtime.clone()));
-     let host = Arc::new(ConnectorHostAdapter::new(connector_runtime.clone(), connector_runtime));
++    let host = Arc::new(ConnectorHostAdapter::new(connector_runtime.clone(), connector_runtime));
      let dns = Arc::new(HostDnsResolver::new(
          socket_runtime.clone(),
-@@ -141,46 +129,69 @@ pub(super) fn new_wasi_core_runtime(
+         Arc::new(WasiHostDnsIo),
+@@ -151,43 +133,64 @@ pub(super) fn new_wasi_core_runtime(
          packet_sink,
      ));
      let mut adapters = CoreHostAdapters::new(host, dns, packet_sink, process_runtime);
+-    adapters.instance_runtime = Arc::new(WasiInstanceRuntimeHost);
+-    adapters.events = Arc::new(WasiHostEventSink::new(event_sink));
+-    #[cfg(feature = "wasm-host-tunnel-outbound")]
++    adapters.config.set_smoltcp_stack(cfg!(feature = "proxy-smoltcp-stack"));
 +    #[cfg(feature = "public-ipv6-provider")]
-+    {
+     {
+-        adapters.config.connectivity = crate::instance::CoreConnectivityMode::OutboundOnly;
+-        adapters.config.smoltcp_available = true;
+-        adapters.config.requires_smoltcp = true;
+-        adapters.config.gateway_enabled = false;
+-        adapters.config.proxy_enabled = false;
+-        adapters.config.ignore_unsupported_config = true;
+-        adapters.config.endpoint_protocols = host_tunnel_schemes.to_vec();
 +        adapters.public_ipv6_host = Some(public_ipv6_host);
-+    }
+     }
+-    // A WASI guest has no OS TUN, so the TCP subnet proxy can only forward through the
+-    // user-space stack. Advertise it whenever it is compiled in; never clear the flag, since
+-    // the host-tunnel mode above may rely on it independently of this feature.
+-    if cfg!(feature = "proxy-smoltcp-stack") {
+-        adapters.config.set_smoltcp_stack(true);
 +    #[cfg(feature = "mihomo-kcp")]
 +    {
 +        kcp_sys::time::install_deadline_observer(
@@ -3764,7 +5071,7 @@ index 9867560..0a9c1b9 100644
 +            crate::wasi::time::remove_external_deadline,
 +        );
 +        adapters.wrapped_transports.kcp = Some(Arc::new(crate::gateway::proxy::mihomo_kcp::KcpProxyService::new()));
-+    }
+     }
 +    {
 +        use crate::connectivity::protocol::{
 +            ClientProtocolUpgrader, CoreClientProtocolConfig, CoreClientProtocolUpgrader,
@@ -3795,20 +5102,11 @@ index 9867560..0a9c1b9 100644
 +            CoreServerProtocolConfig { unix: false, faketcp: true }, server,
 +        )));
 +    }
-     adapters.instance_runtime = Arc::new(WasiInstanceRuntimeHost);
--    adapters.events = Arc::new(WasiHostEventSink::new(event_sink));
--    #[cfg(feature = "wasm-host-tunnel-outbound")]
++    adapters.instance_runtime = Arc::new(WasiInstanceRuntimeHost);
 +    #[cfg(feature = "mihomo-quic")]
-     {
--        adapters.config.connectivity = crate::instance::CoreConnectivityMode::OutboundOnly;
--        adapters.config.smoltcp_available = true;
--        adapters.config.requires_smoltcp = true;
--        adapters.config.gateway_enabled = false;
--        adapters.config.proxy_enabled = false;
--        adapters.config.ignore_unsupported_config = true;
--        adapters.config.endpoint_protocols = host_tunnel_schemes.to_vec();
++    {
 +        adapters.wrapped_transports.quic = Some(Arc::new(crate::gateway::proxy::mihomo_quic::QuicProxyService::new()));
-     }
++    }
 +    adapters.events = Arc::new(WasiHostEventSink::new(event_sink));
      #[cfg(feature = "wasm-host-tunnel")]
 -    #[cfg(not(feature = "wasm-host-tunnel-outbound"))]
@@ -3834,18 +5132,190 @@ index 9867560..0a9c1b9 100644
      }
      let core = CoreInstance::from_toml(config, adapters)?;
  
-     Ok(WasiCoreRuntime {
+@@ -195,10 +198,7 @@ pub(super) fn new_wasi_core_runtime(
          socket_runtime,
+         environment,
+         environment_epoch,
 -        #[cfg(all(
 -            feature = "wasm-host-tunnel",
 -            not(feature = "wasm-host-tunnel-outbound")
 -        ))]
-+        #[cfg(feature = "wasm-host-tunnel")]
++            #[cfg(feature = "wasm-host-tunnel")]
          tunnel_ingress,
          core,
      })
+@@ -231,7 +231,7 @@ mod abi {
+     use super::{WasiCoreRuntime, new_wasi_core_runtime};
+     #[cfg(feature = "wasm-host-tunnel")]
+     use crate::wasi::schema::WasiHostTunnelMetadata;
+-    use crate::wasi::schema::{WasiCoreInstanceCreateConfig, WasiCoreInstanceUpdateConfig};
++    use crate::wasi::schema::{WasiCoreInstanceCreateConfig, WasiCoreInstanceUpdateConfig, WasiEnvironmentUpdate};
+ 
+     #[cfg(feature = "proxy-smoltcp-stack")]
+     mod data_plane;
+@@ -281,6 +281,7 @@ mod abi {
+     }
+ 
+     struct WasiContext {
++        environment_revision: std::cell::Cell<u64>,
+         factory: WasiInstanceFactory,
+         instances: RefCell<BTreeMap<uuid::Uuid, Arc<WasiInstance>>>,
+         #[cfg(feature = "management")]
+@@ -294,6 +295,7 @@ mod abi {
+                 process_runtime: CoreProcessRuntime::new(),
+             };
+             Self {
++                environment_revision: std::cell::Cell::new(0),
+                 factory,
+                 instances: RefCell::new(BTreeMap::new()),
+                 #[cfg(feature = "management")]
+@@ -520,7 +522,7 @@ mod abi {
+             }));
+         }
+ 
+-        fn apply_environment(&self, generation: u64, update: WasiCoreInstanceUpdateConfig) {
++        fn apply_environment(&self, update: WasiCoreInstanceUpdateConfig) {
+             let snapshot = update.environment;
+             let leases = CONTEXT.with(|context| {
+                 snapshot
+@@ -533,7 +535,8 @@ mod abi {
+             self.core.environment.store(Arc::new(snapshot));
+             self.core
+                 .environment_epoch
+-                .store(generation, Ordering::Release);
++                .fetch_add(1, Ordering::Release);
++            self.core.core().notify_environment_changed();
+         }
+ 
+         fn drive(&self, handle: u64) -> anyhow::Result<()> {
+@@ -557,7 +560,7 @@ mod abi {
+                     if next > generation {
+                         self.environment_generation.store(next, Ordering::Release);
+                         match WasiCoreInstanceUpdateConfig::decode(payload) {
+-                            Ok(update) => self.apply_environment(next, update),
++                            Ok(update) => self.apply_environment(update),
+                             Err(error) => {
+                                 tracing::warn!(%error, "ignore malformed environment update from host");
+                             }
+@@ -808,6 +811,42 @@ mod abi {
+         }
+     }
+ 
++    #[unsafe(no_mangle)]
++    pub extern "C" fn easytier_environment_update(pointer: u32, length: u32) -> i32 {
++        let update = read_guest_buffer(pointer, length, MAX_CREATE_CONFIG_LEN)
++            .and_then(|encoded| Ok(serde_json::from_slice::<WasiEnvironmentUpdate>(&encoded)?))
++            .and_then(|update| {
++                update.validate()?;
++                Ok(update)
++            });
++        let update = match update {
++            Ok(update) => update,
++            Err(error) => {
++                set_abi_error(error);
++                return INVALID_INPUT;
++            }
++        };
++        CONTEXT.with(|context| {
++            if update.revision > context.environment_revision.get() {
++                context.environment_revision.set(update.revision);
++                #[cfg(feature = "management")]
++                if let Some(web) = context.web_client.borrow().as_ref() {
++                    web.update_environment(&update.environment);
++                }
++                for instance in context.instances.borrow().values() {
++                    let previous = instance.core.environment.load();
++                    let mut snapshot = update.environment.clone();
++                    snapshot.mapped_listeners = previous.mapped_listeners.clone();
++                    snapshot.protected_tcp_ports = previous.protected_tcp_ports.clone();
++                    instance.core.environment.store(Arc::new(snapshot));
++                    instance.core.environment_epoch.fetch_add(1, Ordering::Release);
++                    instance.core.core().notify_environment_changed();
++                }
++            }
++        });
++        0
++    }
++
+     #[unsafe(no_mangle)]
+     /// Creates one core instance from a versioned envelope containing TOML.
+     ///
+diff --git a/easytier-core/src/wasi/schema.rs b/easytier-core/src/wasi/schema.rs
+index 535f536f12eb18918b9181e1c81d596478f49c22..b81ccc997c646c7b84e51cec26dead2c89b29f33 100644
+--- a/easytier-core/src/wasi/schema.rs
++++ b/easytier-core/src/wasi/schema.rs
+@@ -58,6 +58,31 @@ impl WasiCoreInstanceCreateConfig {
+     }
+ }
+ 
++#[derive(Debug, Clone, Serialize, Deserialize)]
++pub(crate) struct WasiEnvironmentUpdate {
++    pub version: u32,
++    pub revision: u64,
++    pub environment: HostConnectorEnvironmentSnapshot,
++}
++
++impl WasiEnvironmentUpdate {
++    pub fn validate(&self) -> anyhow::Result<()> {
++        if self.version != crate::wasi::abi::ENVIRONMENT_UPDATE_VERSION {
++            anyhow::bail!("unsupported host environment update version: {}", self.version);
++        }
++        if self.revision == 0 {
++            anyhow::bail!("host environment update revision must be non-zero");
++        }
++        if self.environment.public_ipv6.is_some_and(|ip| ip.to_ipv4_mapped().is_some())
++            || self.environment.interface_ipv6s.iter().any(|ip| ip.to_ipv4_mapped().is_some())
++            || self.environment.preferred_ipv6_sources.iter().any(|source| source.ip.to_ipv4_mapped().is_some())
++        {
++            anyhow::bail!("host environment IPv6 observations must not contain IPv4-mapped addresses");
++        }
++        Ok(())
++    }
++}
++
+ #[cfg(all(target_os = "wasi", feature = "management"))]
+ #[derive(Debug, Clone, Serialize, Deserialize)]
+ pub(crate) struct WasiWebClientCreateConfig {
+@@ -141,3 +166,37 @@ mod tests {
+         metadata.validate().unwrap();
+     }
+ }
++
++#[cfg(test)]
++mod environment_tests {
++    use super::*;
++
++    #[test]
++    fn update_validates_version_revision_and_address_families() {
++        let mut update = WasiEnvironmentUpdate {
++            version: crate::wasi::abi::ENVIRONMENT_UPDATE_VERSION,
++            revision: 1,
++            environment: HostConnectorEnvironmentSnapshot::default(),
++        };
++        update.validate().unwrap();
++        update.revision = 0;
++        assert!(update.validate().is_err());
++        update.revision = 1;
++        update.version = 2;
++        assert!(update.validate().is_err());
++
++        update.version = crate::wasi::abi::ENVIRONMENT_UPDATE_VERSION;
++        let mut value = serde_json::to_value(update).unwrap();
++        value["environment"]["interface_ipv4s"] = serde_json::json!(["2001:db8::1"]);
++        assert!(serde_json::from_value::<WasiEnvironmentUpdate>(value).is_err());
++        let update = WasiEnvironmentUpdate {
++            version: crate::wasi::abi::ENVIRONMENT_UPDATE_VERSION,
++            revision: 1,
++            environment: HostConnectorEnvironmentSnapshot {
++                interface_ipv6s: vec!["::ffff:192.0.2.1".parse().unwrap()],
++                ..Default::default()
++            },
++        };
++        assert!(update.validate().is_err());
++    }
++}
 diff --git a/easytier-core/src/wasi/time.rs b/easytier-core/src/wasi/time.rs
-index 67d1ead..b996646 100644
+index 67d1ead4ee92c65be7fc7d9d82f590e99e6b1770..b99664629ee57f304262d40014aa19239917852a 100644
 --- a/easytier-core/src/wasi/time.rs
 +++ b/easytier-core/src/wasi/time.rs
 @@ -54,6 +54,21 @@ mod tracked {
@@ -3879,8 +5349,235 @@ index 67d1ead..b996646 100644
  
  #[cfg(test)]
  mod tests {
+diff --git a/easytier-core/src/wasi/web_client.rs b/easytier-core/src/wasi/web_client.rs
+index 5a3c52e2df20d81387a7882e12cfe9ed2e4384cb..a8901f4198429a59160d8bc57d1868f765c26fa8 100644
+--- a/easytier-core/src/wasi/web_client.rs
++++ b/easytier-core/src/wasi/web_client.rs
+@@ -9,7 +9,8 @@ use url::Url;
+ use crate::{
+     config::{api_input::NetworkConfigExt, toml::ConfigLoader},
+     connectivity::{
+-        connector_host::{ConnectorHost, new_connector_host},
++        composite::ConnectorHostAdapter,
++        connector_host::{ConnectorHost, HostConnectorRuntime, HostConnectorEnvironmentSnapshot},
+         manual::{
+             ManualConnectorOptions, ManualTunnelConnector, discovery::ManualEndpointDiscoveryConfig,
+         },
+@@ -281,6 +282,8 @@ impl WebClientBackend for WasiWebClientBackend {
+ }
+ 
+ pub(super) struct WasiWebClientRuntime {
++    environment: Arc<arc_swap::ArcSwap<HostConnectorEnvironmentSnapshot>>,
++    epoch: Arc<std::sync::atomic::AtomicU64>,
+     socket_runtime: HostSocketRuntime,
+     client: WebClient<()>,
+     execution: Mutex<WasiWebClientExecution>,
+@@ -293,6 +296,11 @@ struct WasiWebClientExecution {
+ }
+ 
+ impl WasiWebClientRuntime {
++    pub(super) fn update_environment(&self, snapshot: &HostConnectorEnvironmentSnapshot) {
++        self.environment.store(Arc::new(snapshot.clone()));
++        self.epoch.fetch_add(1, std::sync::atomic::Ordering::Release);
++    }
++
+     pub(super) fn new(
+         config: WasiWebClientCreateConfig,
+         process_runtime: Arc<CoreProcessRuntime>,
+@@ -308,15 +316,18 @@ impl WasiWebClientRuntime {
+             .on_thread_park(move || park_driver.on_thread_park())
+             .build()?;
+         let socket_runtime = HostSocketRuntime::new();
++        let environment = Arc::new(arc_swap::ArcSwap::from_pointee(config.environment));
++        let epoch = Arc::new(std::sync::atomic::AtomicU64::new(0));
+         let client = {
+             let _domain = enter_domain(WEB_CLIENT_DOMAIN);
+             let _runtime = runtime.enter();
+-            let host = Arc::new(new_connector_host(
++            let connector_runtime = Arc::new(HostConnectorRuntime::new(
+                 socket_runtime.clone(),
+                 Arc::new(WasiHostSocketBackend::default()),
+-                config.environment,
++                environment.clone(),
+                 Arc::new(WasiHostConnectorEnvironmentIo),
+-            ));
++            ).with_environment_epoch(epoch.clone()));
++            let host = Arc::new(ConnectorHostAdapter::new(connector_runtime.clone(), connector_runtime));
+             let dns = Arc::new(HostDnsResolver::new(
+                 socket_runtime.clone(),
+                 Arc::new(WasiHostDnsIo),
+@@ -361,6 +372,8 @@ impl WasiWebClientRuntime {
+         };
+ 
+         Ok(Self {
++            environment,
++            epoch,
+             socket_runtime,
+             client,
+             execution: Mutex::new(WasiWebClientExecution {
+diff --git a/easytier-proto/Cargo.toml b/easytier-proto/Cargo.toml
+index 14f77cb62f1b0d6a4ab9a79b8a93f88277a9ed37..074a86794414654768cfac275b9460f7149726e1 100644
+--- a/easytier-proto/Cargo.toml
++++ b/easytier-proto/Cargo.toml
+@@ -51,10 +51,6 @@ prost-types.workspace = true
+ quote = "1"
+ serde_json.workspace = true
+ 
+-[target.'cfg(windows)'.build-dependencies]
+-reqwest = { workspace = true, default-features = true, features = ["blocking"] }
+-zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
+-
+ [dev-dependencies]
+ tokio = { workspace = true, features = [
+     "macros",
+@@ -119,14 +115,12 @@ json-rpc = ["dep:prost-wkt-types"]
+ 
+ [package.metadata.cargo-machete]
+ ignored = [
+-    # Used by build/main.rs and build/rpc.rs, including the Windows protoc download.
++    # Used by build/main.rs and build/rpc.rs.
+     "indoc",
+     "pbjson-build",
+     "proc-macro2",
+     "prost-build",
+     "quote",
+-    "reqwest",
+-    "zip",
+     # Referenced by generated protobuf, serde and RPC code.
+     "auto_impl",
+     "pbjson",
+diff --git a/easytier-proto/build/main.rs b/easytier-proto/build/main.rs
+index 16a750cb3dcfa3497e0b56b1a8bfb829b16c3aaf..1616ac08676fd41523ee8eca30b59a547e1c842e 100644
+--- a/easytier-proto/build/main.rs
++++ b/easytier-proto/build/main.rs
+@@ -4,125 +4,7 @@ mod rpc;
+ use crate::rpc::ServiceGenerator;
+ use std::{env, path::PathBuf};
+ 
+-#[cfg(target_os = "windows")]
+-use std::io::Cursor;
+-#[cfg(target_os = "windows")]
+-use std::path::Path;
+-
+-#[cfg(target_os = "windows")]
+-fn check_protoc_exist() -> Option<PathBuf> {
+-    let path = env::var_os("PROTOC").map(PathBuf::from);
+-    if path.is_some() && path.as_ref().unwrap().exists() {
+-        return path;
+-    }
+-
+-    let path = env::var_os("PATH").unwrap_or_default();
+-    for p in env::split_paths(&path) {
+-        let p = p.join("protoc.exe");
+-        if p.exists() && p.is_file() {
+-            return Some(p);
+-        }
+-    }
+-
+-    None
+-}
+-
+-#[cfg(target_os = "windows")]
+-fn get_cargo_target_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
+-    let out_dir = PathBuf::from(env::var("OUT_DIR")?);
+-    let profile = env::var("PROFILE")?;
+-    let mut target_dir = None;
+-    let mut sub_path = out_dir.as_path();
+-    while let Some(parent) = sub_path.parent() {
+-        if parent.ends_with(&profile) {
+-            target_dir = Some(parent);
+-            break;
+-        }
+-        sub_path = parent;
+-    }
+-    let target_dir = target_dir.ok_or("not found")?;
+-    Ok(target_dir.to_path_buf())
+-}
+-
+-#[cfg(target_os = "windows")]
+-fn download_protoc() -> PathBuf {
+-    let out_dir = get_cargo_target_dir().unwrap().join("protobuf");
+-    let fname = out_dir.join("bin/protoc.exe");
+-    if fname.exists() {
+-        println!("cargo:info=use existing protoc: {:?}", fname);
+-        return fname;
+-    }
+-
+-    println!("cargo:info=need download protoc, please wait...");
+-
+-    let url = "https://github.com/protocolbuffers/protobuf/releases/download/v26.0-rc1/protoc-26.0-rc-1-win64.zip";
+-    let response = reqwest::blocking::get(url).unwrap();
+-    println!("{:?}", response);
+-    let mut content = response
+-        .bytes()
+-        .map(|v| v.to_vec())
+-        .map(Cursor::new)
+-        .map(zip::ZipArchive::new)
+-        .unwrap()
+-        .unwrap();
+-    content.extract(out_dir).unwrap();
+-
+-    fname
+-}
+-
+-/// Locate the well-known types include directory (containing
+-/// `google/protobuf/descriptor.proto`) that ships with a protoc release
+-/// next to the binary: `bin/protoc.exe` -> sibling `include/` directory.
+-#[cfg(target_os = "windows")]
+-fn bundled_protoc_include(protoc: &Path) -> Option<PathBuf> {
+-    let include = protoc.parent()?.parent()?.join("include");
+-    include
+-        .join("google/protobuf/descriptor.proto")
+-        .is_file()
+-        .then_some(include)
+-}
+-
+-#[cfg(target_os = "windows")]
+-fn ensure_protoc_for_windows() {
+-    // Preserve an explicit include directory even when protoc is found on PATH
+-    // or downloaded. Only infer the bundled directory when it is not configured.
+-    let protoc_include = env::var_os("PROTOC_INCLUDE").map(PathBuf::from);
+-    if env::var_os("PROTOC").is_some() && protoc_include.is_some() {
+-        return;
+-    }
+-
+-    if let Some(path) = check_protoc_exist() {
+-        if let Some(include) = protoc_include
+-            .clone()
+-            .or_else(|| bundled_protoc_include(&path))
+-        {
+-            println!("cargo:info=use os existing protoc: {:?}", path);
+-            unsafe {
+-                env::set_var("PROTOC", path);
+-                env::set_var("PROTOC_INCLUDE", include);
+-            }
+-            return;
+-        }
+-        println!(
+-            "cargo:info=protoc {:?} has no bundled include dir, falling back to download",
+-            path
+-        );
+-    }
+-
+-    let protoc_path = download_protoc();
+-    let include = protoc_include
+-        .or_else(|| bundled_protoc_include(&protoc_path))
+-        .expect("downloaded protoc zip should contain include dir");
+-    unsafe {
+-        env::set_var("PROTOC", protoc_path);
+-        env::set_var("PROTOC_INCLUDE", include);
+-    }
+-}
+-
+ fn main() -> anyhow::Result<()> {
+-    #[cfg(target_os = "windows")]
+-    ensure_protoc_for_windows();
+-
+     let proto_files_reflect = ["proto/peer_rpc.proto", "proto/common.proto"];
+ 
+     let proto_files = [
 diff --git a/easytier/src/tunnel/protocol.rs b/easytier/src/tunnel/protocol.rs
-index 1666cd4..b90b4f9 100644
+index c68c4ae9f88c748c75103fcee6dbbaa3058240a3..bad2f38f24fadfc0892174e796c9082b9fc51f84 100644
 --- a/easytier/src/tunnel/protocol.rs
 +++ b/easytier/src/tunnel/protocol.rs
 @@ -46,7 +46,7 @@ pub(crate) fn runtime_client_protocol_upgrader(
@@ -3902,21 +5599,30 @@ index 1666cd4..b90b4f9 100644
  }
  
 diff --git a/script/build-wasi-core.sh b/script/build-wasi-core.sh
-index c1b01a4..a2466ca 100755
+index 57c8118193771bdeff3af93c10f98da4fe840a43..818fe37d3ce636608a594bf0333fc21f5aeeefe0 100755
 --- a/script/build-wasi-core.sh
 +++ b/script/build-wasi-core.sh
-@@ -10,7 +10,7 @@ cd "$repository_root"
- readonly target_dir="${CARGO_TARGET_DIR:-target}"
- readonly raw_artifact="${target_dir}/wasm32-wasip1/release/easytier_core.wasm"
- readonly artifact="${target_dir}/wasm32-wasip1/release/easytier_core_go_host.wasm"
--readonly core_features="management-rpc,proxy-smoltcp-stack,ring-crypto,wasi-crypto-offload"
-+readonly core_features="management-rpc,proxy-smoltcp-stack,ring-crypto,wasi-crypto-offload,mihomo-wireguard,mihomo-kcp,mihomo-quic,wasm-host-tunnel-outbound"
+@@ -13,7 +13,7 @@ readonly artifact="${target_dir}/wasm32-wasip1/release/easytier_core_go_host.was
+ # The WASI host performs AEAD for the guest, and the guest has no TLS stack of its own, so the
+ # default feature set (endpoint-discovery -> rustls -> ring) must stay off: ring compiles C
+ # shims into wasm32-wasip1 that become env.ring_core_* imports, which the Go host cannot provide.
+-readonly core_features="management,proxy-smoltcp-stack,wasi-crypto-offload,aes-gcm,tcp-hole-punch"
++readonly core_features="management,proxy-smoltcp-stack,wasi-crypto-offload,aes-gcm,tcp-hole-punch,mihomo-wireguard,mihomo-kcp,mihomo-quic,wasm-host-tunnel-outbound"
  
  sha256_file() {
      if command -v sha256sum >/dev/null; then
+@@ -122,7 +122,7 @@ if [[ "$version" != *"version ${binaryen_version} "* ]]; then
+     exit 1
+ fi
+ 
+-cargo build --release --target wasm32-wasip1 -p easytier-core \
++cargo build --locked --release --target wasm32-wasip1 -p easytier-core \
+     --no-default-features \
+     --features "$core_features"
+ 
 diff --git a/vendor/boringtun-easytier/.cargo-ok b/vendor/boringtun-easytier/.cargo-ok
 new file mode 100644
-index 0000000..5f8b795
+index 0000000000000000000000000000000000000000..5f8b795830acbab5961c1a28c76a7916c9631493
 --- /dev/null
 +++ b/vendor/boringtun-easytier/.cargo-ok
 @@ -0,0 +1 @@
@@ -3924,7 +5630,7 @@ index 0000000..5f8b795
 \ No newline at end of file
 diff --git a/vendor/boringtun-easytier/.cargo_vcs_info.json b/vendor/boringtun-easytier/.cargo_vcs_info.json
 new file mode 100644
-index 0000000..9548373
+index 0000000000000000000000000000000000000000..954837319afd8c22864db022391de4f9a214d91b
 --- /dev/null
 +++ b/vendor/boringtun-easytier/.cargo_vcs_info.json
 @@ -0,0 +1,6 @@
@@ -3937,7 +5643,7 @@ index 0000000..9548373
 \ No newline at end of file
 diff --git a/vendor/boringtun-easytier/Cargo.toml b/vendor/boringtun-easytier/Cargo.toml
 new file mode 100644
-index 0000000..92f6618
+index 0000000000000000000000000000000000000000..92f6618d5292c8233d696cf2c12c94542b75aa52
 --- /dev/null
 +++ b/vendor/boringtun-easytier/Cargo.toml
 @@ -0,0 +1,142 @@
@@ -4085,7 +5791,7 @@ index 0000000..92f6618
 +default-features = false
 diff --git a/vendor/boringtun-easytier/Cargo.toml.orig b/vendor/boringtun-easytier/Cargo.toml.orig
 new file mode 100644
-index 0000000..53d720c
+index 0000000000000000000000000000000000000000..53d720c896834ab466d77de3550efa2eea3390eb
 --- /dev/null
 +++ b/vendor/boringtun-easytier/Cargo.toml.orig
 @@ -0,0 +1,66 @@
@@ -4157,7 +5863,7 @@ index 0000000..53d720c
 +harness = false
 diff --git a/vendor/boringtun-easytier/benches/crypto_benches/blake2s_benching.rs b/vendor/boringtun-easytier/benches/crypto_benches/blake2s_benching.rs
 new file mode 100644
-index 0000000..3698172
+index 0000000000000000000000000000000000000000..3698172e2d467d3c243fad3e36dcc6177f86ee1c
 --- /dev/null
 +++ b/vendor/boringtun-easytier/benches/crypto_benches/blake2s_benching.rs
 @@ -0,0 +1,90 @@
@@ -4253,7 +5959,7 @@ index 0000000..3698172
 +}
 diff --git a/vendor/boringtun-easytier/benches/crypto_benches/chacha20poly1305_benching.rs b/vendor/boringtun-easytier/benches/crypto_benches/chacha20poly1305_benching.rs
 new file mode 100644
-index 0000000..ed857a7
+index 0000000000000000000000000000000000000000..ed857a77b3ffb9814866db074a6250805ce42e1c
 --- /dev/null
 +++ b/vendor/boringtun-easytier/benches/crypto_benches/chacha20poly1305_benching.rs
 @@ -0,0 +1,79 @@
@@ -4338,7 +6044,7 @@ index 0000000..ed857a7
 +}
 diff --git a/vendor/boringtun-easytier/benches/crypto_benches/main.rs b/vendor/boringtun-easytier/benches/crypto_benches/main.rs
 new file mode 100644
-index 0000000..13349a1
+index 0000000000000000000000000000000000000000..13349a1175caa2e7bfdd136524809f5748397596
 --- /dev/null
 +++ b/vendor/boringtun-easytier/benches/crypto_benches/main.rs
 @@ -0,0 +1,20 @@
@@ -4364,7 +6070,7 @@ index 0000000..13349a1
 +criterion::criterion_main!(crypto_benches);
 diff --git a/vendor/boringtun-easytier/benches/crypto_benches/x25519_public_key_benching.rs b/vendor/boringtun-easytier/benches/crypto_benches/x25519_public_key_benching.rs
 new file mode 100644
-index 0000000..7e25759
+index 0000000000000000000000000000000000000000..7e257595f3c8e678bbfc91499449aa63b14ea6e2
 --- /dev/null
 +++ b/vendor/boringtun-easytier/benches/crypto_benches/x25519_public_key_benching.rs
 @@ -0,0 +1,30 @@
@@ -4400,7 +6106,7 @@ index 0000000..7e25759
 +}
 diff --git a/vendor/boringtun-easytier/benches/crypto_benches/x25519_shared_key_benching.rs b/vendor/boringtun-easytier/benches/crypto_benches/x25519_shared_key_benching.rs
 new file mode 100644
-index 0000000..a3c1145
+index 0000000000000000000000000000000000000000..a3c1145ebf712b5ac379e6f70a66080db3eb93f2
 --- /dev/null
 +++ b/vendor/boringtun-easytier/benches/crypto_benches/x25519_shared_key_benching.rs
 @@ -0,0 +1,48 @@
@@ -4454,7 +6160,7 @@ index 0000000..a3c1145
 +}
 diff --git a/vendor/boringtun-easytier/src/device/allowed_ips.rs b/vendor/boringtun-easytier/src/device/allowed_ips.rs
 new file mode 100644
-index 0000000..65600b2
+index 0000000000000000000000000000000000000000..65600b248a6178d81d58434da6f6c7564579d125
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/device/allowed_ips.rs
 @@ -0,0 +1,389 @@
@@ -4849,7 +6555,7 @@ index 0000000..65600b2
 +}
 diff --git a/vendor/boringtun-easytier/src/device/api.rs b/vendor/boringtun-easytier/src/device/api.rs
 new file mode 100644
-index 0000000..0486de6
+index 0000000000000000000000000000000000000000..0486de68b7906c0fc281e55d49c3d4ffadb98346
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/device/api.rs
 @@ -0,0 +1,368 @@
@@ -5223,7 +6929,7 @@ index 0000000..0486de6
 +}
 diff --git a/vendor/boringtun-easytier/src/device/dev_lock.rs b/vendor/boringtun-easytier/src/device/dev_lock.rs
 new file mode 100644
-index 0000000..1a700fa
+index 0000000000000000000000000000000000000000..1a700fab90b0dcb9abedc4d88ed5f816cd3c3e25
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/device/dev_lock.rs
 @@ -0,0 +1,108 @@
@@ -5337,7 +7043,7 @@ index 0000000..1a700fa
 +}
 diff --git a/vendor/boringtun-easytier/src/device/drop_privileges.rs b/vendor/boringtun-easytier/src/device/drop_privileges.rs
 new file mode 100644
-index 0000000..621c4d4
+index 0000000000000000000000000000000000000000..621c4d447308119e026213d8bf59dd127b290b77
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/device/drop_privileges.rs
 @@ -0,0 +1,75 @@
@@ -5418,7 +7124,7 @@ index 0000000..621c4d4
 +}
 diff --git a/vendor/boringtun-easytier/src/device/epoll.rs b/vendor/boringtun-easytier/src/device/epoll.rs
 new file mode 100644
-index 0000000..b6ecaf0
+index 0000000000000000000000000000000000000000..b6ecaf0b95d09a5c186738bc7242558c9cb1fba0
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/device/epoll.rs
 @@ -0,0 +1,416 @@
@@ -5840,7 +7546,7 @@ index 0000000..b6ecaf0
 +}
 diff --git a/vendor/boringtun-easytier/src/device/integration_tests/mod.rs b/vendor/boringtun-easytier/src/device/integration_tests/mod.rs
 new file mode 100644
-index 0000000..b4e360c
+index 0000000000000000000000000000000000000000..b4e360c3dbc5d0321b84fd8dce00399acf699629
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/device/integration_tests/mod.rs
 @@ -0,0 +1,849 @@
@@ -6695,7 +8401,7 @@ index 0000000..b4e360c
 +}
 diff --git a/vendor/boringtun-easytier/src/device/kqueue.rs b/vendor/boringtun-easytier/src/device/kqueue.rs
 new file mode 100644
-index 0000000..638665e
+index 0000000000000000000000000000000000000000..638665ef6d183f5934786ceac8886f31c5db3d73
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/device/kqueue.rs
 @@ -0,0 +1,337 @@
@@ -7038,7 +8744,7 @@ index 0000000..638665e
 +}
 diff --git a/vendor/boringtun-easytier/src/device/mod.rs b/vendor/boringtun-easytier/src/device/mod.rs
 new file mode 100644
-index 0000000..b250f5e
+index 0000000000000000000000000000000000000000..b250f5e5ded4e715a369ffaa4bf68b319f10e8ee
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/device/mod.rs
 @@ -0,0 +1,884 @@
@@ -7928,7 +9634,7 @@ index 0000000..b250f5e
 +}
 diff --git a/vendor/boringtun-easytier/src/device/peer.rs b/vendor/boringtun-easytier/src/device/peer.rs
 new file mode 100644
-index 0000000..d7f2c22
+index 0000000000000000000000000000000000000000..d7f2c22e54f28314328929c5911df4d79050c00b
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/device/peer.rs
 @@ -0,0 +1,170 @@
@@ -8104,7 +9810,7 @@ index 0000000..d7f2c22
 +}
 diff --git a/vendor/boringtun-easytier/src/device/tun_darwin.rs b/vendor/boringtun-easytier/src/device/tun_darwin.rs
 new file mode 100644
-index 0000000..0732e95
+index 0000000000000000000000000000000000000000..0732e9525b110abd9257a85fde575707b8c57274
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/device/tun_darwin.rs
 @@ -0,0 +1,256 @@
@@ -8366,7 +10072,7 @@ index 0000000..0732e95
 +}
 diff --git a/vendor/boringtun-easytier/src/device/tun_linux.rs b/vendor/boringtun-easytier/src/device/tun_linux.rs
 new file mode 100644
-index 0000000..dee2999
+index 0000000000000000000000000000000000000000..dee2999e4fc2969684bdd2a70d48acbdc787e742
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/device/tun_linux.rs
 @@ -0,0 +1,159 @@
@@ -8531,7 +10237,7 @@ index 0000000..dee2999
 +}
 diff --git a/vendor/boringtun-easytier/src/ffi/mod.rs b/vendor/boringtun-easytier/src/ffi/mod.rs
 new file mode 100644
-index 0000000..1e5a2a9
+index 0000000000000000000000000000000000000000..1e5a2a9f34b3ef9adb8ff6ccb0992510f88436f9
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/ffi/mod.rs
 @@ -0,0 +1,397 @@
@@ -8934,7 +10640,7 @@ index 0000000..1e5a2a9
 +}
 diff --git a/vendor/boringtun-easytier/src/jni.rs b/vendor/boringtun-easytier/src/jni.rs
 new file mode 100644
-index 0000000..7bc2bdc
+index 0000000000000000000000000000000000000000..7bc2bdcd799aed308034be9292c08047e18dd246
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/jni.rs
 @@ -0,0 +1,271 @@
@@ -9211,7 +10917,7 @@ index 0000000..7bc2bdc
 +}
 diff --git a/vendor/boringtun-easytier/src/lib.rs b/vendor/boringtun-easytier/src/lib.rs
 new file mode 100644
-index 0000000..6ab410d
+index 0000000000000000000000000000000000000000..6ab410dc3673e3d2e2861465ce30b28ed2a96f2d
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/lib.rs
 @@ -0,0 +1,27 @@
@@ -9244,7 +10950,7 @@ index 0000000..6ab410d
 +}
 diff --git a/vendor/boringtun-easytier/src/noise/errors.rs b/vendor/boringtun-easytier/src/noise/errors.rs
 new file mode 100644
-index 0000000..10513ae
+index 0000000000000000000000000000000000000000..10513aefeab3caef1c9e9813004c624aefb15459
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/noise/errors.rs
 @@ -0,0 +1,23 @@
@@ -9273,7 +10979,7 @@ index 0000000..10513ae
 +}
 diff --git a/vendor/boringtun-easytier/src/noise/handshake.rs b/vendor/boringtun-easytier/src/noise/handshake.rs
 new file mode 100644
-index 0000000..40ed803
+index 0000000000000000000000000000000000000000..40ed8037d8b9788ea94b6553c07f738a49097f29
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/noise/handshake.rs
 @@ -0,0 +1,940 @@
@@ -10219,7 +11925,7 @@ index 0000000..40ed803
 +}
 diff --git a/vendor/boringtun-easytier/src/noise/mod.rs b/vendor/boringtun-easytier/src/noise/mod.rs
 new file mode 100644
-index 0000000..76e377b
+index 0000000000000000000000000000000000000000..76e377b6312677221b626f7cfc71ab5e74bb2f1b
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/noise/mod.rs
 @@ -0,0 +1,794 @@
@@ -11019,7 +12725,7 @@ index 0000000..76e377b
 +}
 diff --git a/vendor/boringtun-easytier/src/noise/rate_limiter.rs b/vendor/boringtun-easytier/src/noise/rate_limiter.rs
 new file mode 100644
-index 0000000..9807ed8
+index 0000000000000000000000000000000000000000..9807ed8add5b37ce5331582426aeebb3cb4a27b3
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/noise/rate_limiter.rs
 @@ -0,0 +1,194 @@
@@ -11219,7 +12925,7 @@ index 0000000..9807ed8
 +}
 diff --git a/vendor/boringtun-easytier/src/noise/session.rs b/vendor/boringtun-easytier/src/noise/session.rs
 new file mode 100644
-index 0000000..0d05b95
+index 0000000000000000000000000000000000000000..0d05b95c4a46b5d8ce5287e36789bb95dc49287a
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/noise/session.rs
 @@ -0,0 +1,329 @@
@@ -11554,7 +13260,7 @@ index 0000000..0d05b95
 +}
 diff --git a/vendor/boringtun-easytier/src/noise/timers.rs b/vendor/boringtun-easytier/src/noise/timers.rs
 new file mode 100644
-index 0000000..6b91d57
+index 0000000000000000000000000000000000000000..6b91d5767e1a2ab52418a3ded5bb15d7c8b891c5
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/noise/timers.rs
 @@ -0,0 +1,335 @@
@@ -11895,7 +13601,7 @@ index 0000000..6b91d57
 +}
 diff --git a/vendor/boringtun-easytier/src/serialization.rs b/vendor/boringtun-easytier/src/serialization.rs
 new file mode 100644
-index 0000000..e6920f8
+index 0000000000000000000000000000000000000000..e6920f8b6d3fa660d10a249e4a1c9584dbe36e49
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/serialization.rs
 @@ -0,0 +1,33 @@
@@ -11934,7 +13640,7 @@ index 0000000..e6920f8
 +}
 diff --git a/vendor/boringtun-easytier/src/sleepyinstant/mod.rs b/vendor/boringtun-easytier/src/sleepyinstant/mod.rs
 new file mode 100644
-index 0000000..2b36525
+index 0000000000000000000000000000000000000000..2b3652555a2aa5ac8de2e93f0a852f7171047306
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/sleepyinstant/mod.rs
 @@ -0,0 +1,80 @@
@@ -12020,7 +13726,7 @@ index 0000000..2b36525
 +}
 diff --git a/vendor/boringtun-easytier/src/sleepyinstant/unix.rs b/vendor/boringtun-easytier/src/sleepyinstant/unix.rs
 new file mode 100644
-index 0000000..61ddd71
+index 0000000000000000000000000000000000000000..61ddd71b2a16e8495f96562bd3437b49e78428cb
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/sleepyinstant/unix.rs
 @@ -0,0 +1,48 @@
@@ -12074,14 +13780,14 @@ index 0000000..61ddd71
 +}
 diff --git a/vendor/boringtun-easytier/src/sleepyinstant/windows.rs b/vendor/boringtun-easytier/src/sleepyinstant/windows.rs
 new file mode 100644
-index 0000000..ac85229
+index 0000000000000000000000000000000000000000..ac852292fc64f3aba12431bffebe237fd5448148
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/sleepyinstant/windows.rs
 @@ -0,0 +1 @@
 +pub(crate) use std::time::Instant;
 diff --git a/vendor/boringtun-easytier/src/wireguard_ffi.h b/vendor/boringtun-easytier/src/wireguard_ffi.h
 new file mode 100644
-index 0000000..5cdd901
+index 0000000000000000000000000000000000000000..5cdd901257fad598e5258e09037e92e07aca3f73
 --- /dev/null
 +++ b/vendor/boringtun-easytier/src/wireguard_ffi.h
 @@ -0,0 +1,106 @@
@@ -12193,10 +13899,10 @@ index 0000000..5cdd901
 +struct stats wireguard_stats(const struct wireguard_tunnel *tunnel);
 diff --git a/vendor/kcp-sys/.cargo-ok b/vendor/kcp-sys/.cargo-ok
 new file mode 100644
-index 0000000..e69de29
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
 diff --git a/vendor/kcp-sys/.github/workflows/rust.yml b/vendor/kcp-sys/.github/workflows/rust.yml
 new file mode 100644
-index 0000000..53697a0
+index 0000000000000000000000000000000000000000..53697a02bfc37be877b2ba43c19359a49135f232
 --- /dev/null
 +++ b/vendor/kcp-sys/.github/workflows/rust.yml
 @@ -0,0 +1,187 @@
@@ -12389,7 +14095,7 @@ index 0000000..53697a0
 +        run: cargo zigbuild --target ${{ matrix.target }} --verbose ${{ matrix.profile == 'release' && '--release' || '' }}
 diff --git a/vendor/kcp-sys/.gitignore b/vendor/kcp-sys/.gitignore
 new file mode 100644
-index 0000000..7b3afb9
+index 0000000000000000000000000000000000000000..7b3afb98d1efcd6bdccebe8ad6bef961fd155452
 --- /dev/null
 +++ b/vendor/kcp-sys/.gitignore
 @@ -0,0 +1,12 @@
@@ -12407,7 +14113,7 @@ index 0000000..7b3afb9
 +.vscode
 diff --git a/vendor/kcp-sys/.gitmodules b/vendor/kcp-sys/.gitmodules
 new file mode 100644
-index 0000000..8969e86
+index 0000000000000000000000000000000000000000..8969e86556eb755d6421b824b665ce6c5df48174
 --- /dev/null
 +++ b/vendor/kcp-sys/.gitmodules
 @@ -0,0 +1,3 @@
@@ -12416,7 +14122,7 @@ index 0000000..8969e86
 +	url = https://github.com/skywind3000/kcp
 diff --git a/vendor/kcp-sys/Cargo.toml b/vendor/kcp-sys/Cargo.toml
 new file mode 100644
-index 0000000..362070d
+index 0000000000000000000000000000000000000000..362070def1eb88592f894ac865a7cd2276ed16e0
 --- /dev/null
 +++ b/vendor/kcp-sys/Cargo.toml
 @@ -0,0 +1,36 @@
@@ -12458,7 +14164,7 @@ index 0000000..362070d
 +kcp-sys-legacy = { package = "kcp-sys", git = "https://github.com/EasyTier/kcp-sys.git", rev = "d7427c22d764deb1860a7d37acc446ed5033464c" }
 diff --git a/vendor/kcp-sys/LICENSE b/vendor/kcp-sys/LICENSE
 new file mode 100644
-index 0000000..23aaf62
+index 0000000000000000000000000000000000000000..23aaf627e2b15846313a6605f72900ff6500050c
 --- /dev/null
 +++ b/vendor/kcp-sys/LICENSE
 @@ -0,0 +1,21 @@
@@ -12485,7 +14191,7 @@ index 0000000..23aaf62
 +SOFTWARE.
 diff --git a/vendor/kcp-sys/README.md b/vendor/kcp-sys/README.md
 new file mode 100644
-index 0000000..622a8ad
+index 0000000000000000000000000000000000000000..622a8ada0899d65349fd4c4d313fa2fbb95f8b5e
 --- /dev/null
 +++ b/vendor/kcp-sys/README.md
 @@ -0,0 +1,69 @@
@@ -12560,7 +14266,7 @@ index 0000000..622a8ad
 +```
 diff --git a/vendor/kcp-sys/build.rs b/vendor/kcp-sys/build.rs
 new file mode 100644
-index 0000000..4ca773f
+index 0000000000000000000000000000000000000000..4ca773f3b8ccd82482cbb554fee060a0abc2f58e
 --- /dev/null
 +++ b/vendor/kcp-sys/build.rs
 @@ -0,0 +1,196 @@
@@ -12762,7 +14468,7 @@ index 0000000..4ca773f
 +}
 diff --git a/vendor/kcp-sys/examples/udp_client.rs b/vendor/kcp-sys/examples/udp_client.rs
 new file mode 100644
-index 0000000..a4efe5a
+index 0000000000000000000000000000000000000000..a4efe5a412fdfabe45c252326d1dd654a5ad65c7
 --- /dev/null
 +++ b/vendor/kcp-sys/examples/udp_client.rs
 @@ -0,0 +1,58 @@
@@ -12826,7 +14532,7 @@ index 0000000..a4efe5a
 +}
 diff --git a/vendor/kcp-sys/examples/udp_server.rs b/vendor/kcp-sys/examples/udp_server.rs
 new file mode 100644
-index 0000000..3c37196
+index 0000000000000000000000000000000000000000..3c37196ade943bab798d1fa4c46f58d4e7555345
 --- /dev/null
 +++ b/vendor/kcp-sys/examples/udp_server.rs
 @@ -0,0 +1,49 @@
@@ -12881,10 +14587,10 @@ index 0000000..3c37196
 +}
 diff --git a/vendor/kcp-sys/kcp/.cargo-ok b/vendor/kcp-sys/kcp/.cargo-ok
 new file mode 100644
-index 0000000..e69de29
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
 diff --git a/vendor/kcp-sys/kcp/.gitignore b/vendor/kcp-sys/kcp/.gitignore
 new file mode 100644
-index 0000000..74cace3
+index 0000000000000000000000000000000000000000..74cace3e144621a9f87c04a990a59371b8d8c8c5
 --- /dev/null
 +++ b/vendor/kcp-sys/kcp/.gitignore
 @@ -0,0 +1,69 @@
@@ -12959,7 +14665,7 @@ index 0000000..74cace3
 +
 diff --git a/vendor/kcp-sys/kcp/.travis.yml b/vendor/kcp-sys/kcp/.travis.yml
 new file mode 100644
-index 0000000..cba00cc
+index 0000000000000000000000000000000000000000..cba00cc8c842c9fa02b9bd95f623d40e1d830b35
 --- /dev/null
 +++ b/vendor/kcp-sys/kcp/.travis.yml
 @@ -0,0 +1,9 @@
@@ -12974,7 +14680,7 @@ index 0000000..cba00cc
 +
 diff --git a/vendor/kcp-sys/kcp/CMakeLists.txt b/vendor/kcp-sys/kcp/CMakeLists.txt
 new file mode 100644
-index 0000000..fea5bef
+index 0000000000000000000000000000000000000000..fea5bef9ece980ec270fe5739ff2e5326458a172
 --- /dev/null
 +++ b/vendor/kcp-sys/kcp/CMakeLists.txt
 @@ -0,0 +1,62 @@
@@ -13042,7 +14748,7 @@ index 0000000..fea5bef
 +endif()
 diff --git a/vendor/kcp-sys/kcp/LICENSE b/vendor/kcp-sys/kcp/LICENSE
 new file mode 100644
-index 0000000..4f9f28f
+index 0000000000000000000000000000000000000000..4f9f28fdcb8cb5d988e684a4503fc2fad29ca2d5
 --- /dev/null
 +++ b/vendor/kcp-sys/kcp/LICENSE
 @@ -0,0 +1,21 @@
@@ -13070,7 +14776,7 @@ index 0000000..4f9f28f
 \ No newline at end of file
 diff --git a/vendor/kcp-sys/kcp/README.en.md b/vendor/kcp-sys/kcp/README.en.md
 new file mode 100644
-index 0000000..f7c2100
+index 0000000000000000000000000000000000000000..f7c21008e42e3f75023d23cdd37c671f419ec7c0
 --- /dev/null
 +++ b/vendor/kcp-sys/kcp/README.en.md
 @@ -0,0 +1,246 @@
@@ -13322,7 +15028,7 @@ index 0000000..f7c2100
 +zhihu: https://www.zhihu.com/people/skywind3000
 diff --git a/vendor/kcp-sys/kcp/README.md b/vendor/kcp-sys/kcp/README.md
 new file mode 100644
-index 0000000..5c51ac3
+index 0000000000000000000000000000000000000000..5c51ac37738ae24e3dfec5f81c623876ad81f37f
 --- /dev/null
 +++ b/vendor/kcp-sys/kcp/README.md
 @@ -0,0 +1,289 @@
@@ -16782,7 +18488,7 @@ HcmV?d00001
 
 diff --git a/vendor/kcp-sys/kcp/ikcp.c b/vendor/kcp-sys/kcp/ikcp.c
 new file mode 100644
-index 0000000..21b1c9f
+index 0000000000000000000000000000000000000000..21b1c9fa475e942e357071f0d77cde9991d85ba7
 --- /dev/null
 +++ b/vendor/kcp-sys/kcp/ikcp.c
 @@ -0,0 +1,1402 @@
@@ -18190,7 +19896,7 @@ index 0000000..21b1c9f
 +
 diff --git a/vendor/kcp-sys/kcp/ikcp.h b/vendor/kcp-sys/kcp/ikcp.h
 new file mode 100644
-index 0000000..f523d19
+index 0000000000000000000000000000000000000000..f523d19c7ad7066f3cc34ec4c77a1aa0b5f9aa5a
 --- /dev/null
 +++ b/vendor/kcp-sys/kcp/ikcp.h
 @@ -0,0 +1,450 @@
@@ -21883,7 +23589,7 @@ HcmV?d00001
 
 diff --git a/vendor/kcp-sys/kcp/kcp.svg b/vendor/kcp-sys/kcp/kcp.svg
 new file mode 100644
-index 0000000..cb9bcf0
+index 0000000000000000000000000000000000000000..cb9bcf0f6e834585060d0920948114b9753827b5
 --- /dev/null
 +++ b/vendor/kcp-sys/kcp/kcp.svg
 @@ -0,0 +1 @@
@@ -21891,7 +23597,7 @@ index 0000000..cb9bcf0
 \ No newline at end of file
 diff --git a/vendor/kcp-sys/kcp/protocol.txt b/vendor/kcp-sys/kcp/protocol.txt
 new file mode 100644
-index 0000000..47609c9
+index 0000000000000000000000000000000000000000..47609c92800a473dd7a95238b5cb7c227f691bdd
 --- /dev/null
 +++ b/vendor/kcp-sys/kcp/protocol.txt
 @@ -0,0 +1,65 @@
@@ -21962,7 +23668,7 @@ index 0000000..47609c9
 +
 diff --git a/vendor/kcp-sys/kcp/stream.c b/vendor/kcp-sys/kcp/stream.c
 new file mode 100644
-index 0000000..2a3a1a7
+index 0000000000000000000000000000000000000000..2a3a1a7aac8d539907342d8b7844a2119cafd7ae
 --- /dev/null
 +++ b/vendor/kcp-sys/kcp/stream.c
 @@ -0,0 +1,3 @@
@@ -21971,7 +23677,7 @@ index 0000000..2a3a1a7
 +void easytier_ikcp_set_interval(ikcpcb *kcp, unsigned int interval) { kcp->interval = interval; }
 diff --git a/vendor/kcp-sys/kcp/test.cpp b/vendor/kcp-sys/kcp/test.cpp
 new file mode 100644
-index 0000000..e610434
+index 0000000000000000000000000000000000000000..e61043425b772847dc2c4c3bd6066ed2886277d7
 --- /dev/null
 +++ b/vendor/kcp-sys/kcp/test.cpp
 @@ -0,0 +1,181 @@
@@ -22158,7 +23864,7 @@ index 0000000..e610434
 +
 diff --git a/vendor/kcp-sys/kcp/test.h b/vendor/kcp-sys/kcp/test.h
 new file mode 100644
-index 0000000..878103c
+index 0000000000000000000000000000000000000000..878103c4dd24534029d55496172ecf2c4723b9ca
 --- /dev/null
 +++ b/vendor/kcp-sys/kcp/test.h
 @@ -0,0 +1,250 @@
@@ -22414,7 +24120,7 @@ index 0000000..878103c
 +
 diff --git a/vendor/kcp-sys/src/endpoint.rs b/vendor/kcp-sys/src/endpoint.rs
 new file mode 100644
-index 0000000..183eeea
+index 0000000000000000000000000000000000000000..183eeea0ed2a87dc79ec8169f524d48fe7c2aafb
 --- /dev/null
 +++ b/vendor/kcp-sys/src/endpoint.rs
 @@ -0,0 +1,1820 @@
@@ -24240,7 +25946,7 @@ index 0000000..183eeea
 +}
 diff --git a/vendor/kcp-sys/src/error.rs b/vendor/kcp-sys/src/error.rs
 new file mode 100644
-index 0000000..1950e29
+index 0000000000000000000000000000000000000000..1950e299e951891167b24662f17af4467aa13628
 --- /dev/null
 +++ b/vendor/kcp-sys/src/error.rs
 @@ -0,0 +1,22 @@
@@ -24268,7 +25974,7 @@ index 0000000..1950e29
 +}
 diff --git a/vendor/kcp-sys/src/ffi.rs b/vendor/kcp-sys/src/ffi.rs
 new file mode 100644
-index 0000000..aca891b
+index 0000000000000000000000000000000000000000..aca891ba447c0b652da4363361079c757ea1ce5b
 --- /dev/null
 +++ b/vendor/kcp-sys/src/ffi.rs
 @@ -0,0 +1,7 @@
@@ -24281,7 +25987,7 @@ index 0000000..aca891b
 +include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 diff --git a/vendor/kcp-sys/src/ffi_safe.rs b/vendor/kcp-sys/src/ffi_safe.rs
 new file mode 100644
-index 0000000..9837e47
+index 0000000000000000000000000000000000000000..9837e47557f3dcb459d484e3551c08e5ffee470d
 --- /dev/null
 +++ b/vendor/kcp-sys/src/ffi_safe.rs
 @@ -0,0 +1,269 @@
@@ -24556,7 +26262,7 @@ index 0000000..9837e47
 +}
 diff --git a/vendor/kcp-sys/src/lib.rs b/vendor/kcp-sys/src/lib.rs
 new file mode 100644
-index 0000000..c698a42
+index 0000000000000000000000000000000000000000..c698a42d4ea5bc2efeb81e37039022bccb434237
 --- /dev/null
 +++ b/vendor/kcp-sys/src/lib.rs
 @@ -0,0 +1,9 @@
@@ -24571,7 +26277,7 @@ index 0000000..c698a42
 +pub mod time;
 diff --git a/vendor/kcp-sys/src/packet_def.rs b/vendor/kcp-sys/src/packet_def.rs
 new file mode 100644
-index 0000000..4d7e61d
+index 0000000000000000000000000000000000000000..4d7e61dc6409090ac874c623922c025a1e28937e
 --- /dev/null
 +++ b/vendor/kcp-sys/src/packet_def.rs
 @@ -0,0 +1,291 @@
@@ -24868,7 +26574,7 @@ index 0000000..4d7e61d
 +}
 diff --git a/vendor/kcp-sys/src/state.rs b/vendor/kcp-sys/src/state.rs
 new file mode 100644
-index 0000000..09c20d4
+index 0000000000000000000000000000000000000000..09c20d4bea9dbe2ed08f1561d0332c7713085eb6
 --- /dev/null
 +++ b/vendor/kcp-sys/src/state.rs
 @@ -0,0 +1,179 @@
@@ -25053,7 +26759,7 @@ index 0000000..09c20d4
 +}
 diff --git a/vendor/kcp-sys/src/stream.rs b/vendor/kcp-sys/src/stream.rs
 new file mode 100644
-index 0000000..1b72fe6
+index 0000000000000000000000000000000000000000..1b72fe6493492af5451843285ef22b2d6e017c02
 --- /dev/null
 +++ b/vendor/kcp-sys/src/stream.rs
 @@ -0,0 +1,151 @@
@@ -25210,7 +26916,7 @@ index 0000000..1b72fe6
 +}
 diff --git a/vendor/kcp-sys/src/time.rs b/vendor/kcp-sys/src/time.rs
 new file mode 100644
-index 0000000..8e42cc5
+index 0000000000000000000000000000000000000000..8e42cc5386409f5ce70e92bb79e3cbdaacd9d4de
 --- /dev/null
 +++ b/vendor/kcp-sys/src/time.rs
 @@ -0,0 +1,107 @@
@@ -25323,7 +27029,7 @@ index 0000000..8e42cc5
 +pub use tracked::{install_deadline_observer, sleep, sleep_until, timeout};
 diff --git a/vendor/kcp-sys/src/wasm_bindings.rs b/vendor/kcp-sys/src/wasm_bindings.rs
 new file mode 100644
-index 0000000..425989e
+index 0000000000000000000000000000000000000000..425989ef3cf9f96f6b240e8131ead727187f955f
 --- /dev/null
 +++ b/vendor/kcp-sys/src/wasm_bindings.rs
 @@ -0,0 +1,26 @@
@@ -25355,7 +27061,7 @@ index 0000000..425989e
 +}
 diff --git a/vendor/kcp-sys/tests/control_reliability.rs b/vendor/kcp-sys/tests/control_reliability.rs
 new file mode 100644
-index 0000000..edbfe63
+index 0000000000000000000000000000000000000000..edbfe63e4dd4b5d5e0964ad5dfe27c86a928df2d
 --- /dev/null
 +++ b/vendor/kcp-sys/tests/control_reliability.rs
 @@ -0,0 +1,601 @@
@@ -25962,7 +27668,7 @@ index 0000000..edbfe63
 +}
 diff --git a/vendor/kcp-sys/tests/legacy_compat.rs b/vendor/kcp-sys/tests/legacy_compat.rs
 new file mode 100644
-index 0000000..bffc9a9
+index 0000000000000000000000000000000000000000..bffc9a9365542b167b934da325f5304b873eb99b
 --- /dev/null
 +++ b/vendor/kcp-sys/tests/legacy_compat.rs
 @@ -0,0 +1,246 @@
@@ -26214,14 +27920,14 @@ index 0000000..bffc9a9
 +}
 diff --git a/vendor/kcp-sys/wrapper.h b/vendor/kcp-sys/wrapper.h
 new file mode 100644
-index 0000000..1e07a04
+index 0000000000000000000000000000000000000000..1e07a049b1629e2e7b281a4e40642c84f910a3a7
 --- /dev/null
 +++ b/vendor/kcp-sys/wrapper.h
 @@ -0,0 +1 @@
 +#include "kcp/ikcp.h"
 diff --git a/vendor/quinn-udp/.cargo-ok b/vendor/quinn-udp/.cargo-ok
 new file mode 100644
-index 0000000..5f8b795
+index 0000000000000000000000000000000000000000..5f8b795830acbab5961c1a28c76a7916c9631493
 --- /dev/null
 +++ b/vendor/quinn-udp/.cargo-ok
 @@ -0,0 +1 @@
@@ -26229,7 +27935,7 @@ index 0000000..5f8b795
 \ No newline at end of file
 diff --git a/vendor/quinn-udp/.cargo_vcs_info.json b/vendor/quinn-udp/.cargo_vcs_info.json
 new file mode 100644
-index 0000000..89bba79
+index 0000000000000000000000000000000000000000..89bba7968a1b14342381362e47be3af0d4d55e48
 --- /dev/null
 +++ b/vendor/quinn-udp/.cargo_vcs_info.json
 @@ -0,0 +1,6 @@
@@ -26242,7 +27948,7 @@ index 0000000..89bba79
 \ No newline at end of file
 diff --git a/vendor/quinn-udp/Cargo.lock b/vendor/quinn-udp/Cargo.lock
 new file mode 100644
-index 0000000..65cc745
+index 0000000000000000000000000000000000000000..65cc74551440a1948103c2fe4aab14011ac2bdb0
 --- /dev/null
 +++ b/vendor/quinn-udp/Cargo.lock
 @@ -0,0 +1,559 @@
@@ -26807,7 +28513,7 @@ index 0000000..65cc745
 +checksum = "b8848ee67ecc8aedbaf3e4122217aff892639231befc6a1b58d29fff4c2cabaa"
 diff --git a/vendor/quinn-udp/Cargo.toml b/vendor/quinn-udp/Cargo.toml
 new file mode 100644
-index 0000000..a847064
+index 0000000000000000000000000000000000000000..a847064aeaeed7dfce77c645a9112879090c5b3f
 --- /dev/null
 +++ b/vendor/quinn-udp/Cargo.toml
 @@ -0,0 +1,101 @@
@@ -26914,7 +28620,7 @@ index 0000000..a847064
 +]
 diff --git a/vendor/quinn-udp/Cargo.toml.orig b/vendor/quinn-udp/Cargo.toml.orig
 new file mode 100644
-index 0000000..6ef41af
+index 0000000000000000000000000000000000000000..6ef41afca5857bd2571b872a7e654b2eaef96576
 --- /dev/null
 +++ b/vendor/quinn-udp/Cargo.toml.orig
 @@ -0,0 +1,51 @@
@@ -26971,7 +28677,7 @@ index 0000000..6ef41af
 +all-features = true
 diff --git a/vendor/quinn-udp/LICENSE-APACHE b/vendor/quinn-udp/LICENSE-APACHE
 new file mode 100644
-index 0000000..261eeb9
+index 0000000000000000000000000000000000000000..261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64
 --- /dev/null
 +++ b/vendor/quinn-udp/LICENSE-APACHE
 @@ -0,0 +1,201 @@
@@ -27178,7 +28884,7 @@ index 0000000..261eeb9
 +   limitations under the License.
 diff --git a/vendor/quinn-udp/LICENSE-MIT b/vendor/quinn-udp/LICENSE-MIT
 new file mode 100644
-index 0000000..f656104
+index 0000000000000000000000000000000000000000..f656104056377cb81385873ec137545e5f154f17
 --- /dev/null
 +++ b/vendor/quinn-udp/LICENSE-MIT
 @@ -0,0 +1,7 @@
@@ -27191,7 +28897,7 @@ index 0000000..f656104
 +THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 diff --git a/vendor/quinn-udp/benches/throughput.rs b/vendor/quinn-udp/benches/throughput.rs
 new file mode 100644
-index 0000000..51f78ee
+index 0000000000000000000000000000000000000000..51f78ee9c11927be823a3731568a9b41a1e57d5c
 --- /dev/null
 +++ b/vendor/quinn-udp/benches/throughput.rs
 @@ -0,0 +1,127 @@
@@ -27324,7 +29030,7 @@ index 0000000..51f78ee
 +const MAX_DATAGRAM_SIZE: usize = u16::MAX as usize - MAX_IP_UDP_HEADER_SIZE;
 diff --git a/vendor/quinn-udp/build.rs b/vendor/quinn-udp/build.rs
 new file mode 100644
-index 0000000..dcd3f65
+index 0000000000000000000000000000000000000000..dcd3f65e952f16ded96d674024523d38ad350660
 --- /dev/null
 +++ b/vendor/quinn-udp/build.rs
 @@ -0,0 +1,34 @@
@@ -27364,7 +29070,7 @@ index 0000000..dcd3f65
 +}
 diff --git a/vendor/quinn-udp/src/cmsg/mod.rs b/vendor/quinn-udp/src/cmsg/mod.rs
 new file mode 100644
-index 0000000..3b98be5
+index 0000000000000000000000000000000000000000..3b98be509a46c40bf29cfdee680144a3b5062b39
 --- /dev/null
 +++ b/vendor/quinn-udp/src/cmsg/mod.rs
 @@ -0,0 +1,157 @@
@@ -27527,7 +29233,7 @@ index 0000000..3b98be5
 +}
 diff --git a/vendor/quinn-udp/src/cmsg/unix.rs b/vendor/quinn-udp/src/cmsg/unix.rs
 new file mode 100644
-index 0000000..93ac76b
+index 0000000000000000000000000000000000000000..93ac76ba8016510937165cf7f8deafdb8f1acbfc
 --- /dev/null
 +++ b/vendor/quinn-udp/src/cmsg/unix.rs
 @@ -0,0 +1,81 @@
@@ -27614,7 +29320,7 @@ index 0000000..93ac76b
 +}
 diff --git a/vendor/quinn-udp/src/cmsg/windows.rs b/vendor/quinn-udp/src/cmsg/windows.rs
 new file mode 100644
-index 0000000..f4fecca
+index 0000000000000000000000000000000000000000..f4fecca439d7e5d573d3d73a608b27b8c5e014ff
 --- /dev/null
 +++ b/vendor/quinn-udp/src/cmsg/windows.rs
 @@ -0,0 +1,83 @@
@@ -27703,7 +29409,7 @@ index 0000000..f4fecca
 +}
 diff --git a/vendor/quinn-udp/src/fallback.rs b/vendor/quinn-udp/src/fallback.rs
 new file mode 100644
-index 0000000..4444bed
+index 0000000000000000000000000000000000000000..4444bed814fa2d937f1afcb1fcbc5b3d094140e1
 --- /dev/null
 +++ b/vendor/quinn-udp/src/fallback.rs
 @@ -0,0 +1,126 @@
@@ -27835,7 +29541,7 @@ index 0000000..4444bed
 +pub(crate) const BATCH_SIZE: usize = 1;
 diff --git a/vendor/quinn-udp/src/lib.rs b/vendor/quinn-udp/src/lib.rs
 new file mode 100644
-index 0000000..c24737e
+index 0000000000000000000000000000000000000000..c24737ef90ceddec02894de2e72d8132472141b8
 --- /dev/null
 +++ b/vendor/quinn-udp/src/lib.rs
 @@ -0,0 +1,236 @@
@@ -28077,7 +29783,7 @@ index 0000000..c24737e
 +}
 diff --git a/vendor/quinn-udp/src/unix.rs b/vendor/quinn-udp/src/unix.rs
 new file mode 100644
-index 0000000..6557eac
+index 0000000000000000000000000000000000000000..6557eac567f20a3ec6371f4db92c7ddd68cfb508
 --- /dev/null
 +++ b/vendor/quinn-udp/src/unix.rs
 @@ -0,0 +1,1065 @@
@@ -29148,7 +30854,7 @@ index 0000000..6557eac
 +}
 diff --git a/vendor/quinn-udp/src/windows.rs b/vendor/quinn-udp/src/windows.rs
 new file mode 100644
-index 0000000..1e04107
+index 0000000000000000000000000000000000000000..1e0410722d0bd4fa0caf01062dd4a5b93de441fd
 --- /dev/null
 +++ b/vendor/quinn-udp/src/windows.rs
 @@ -0,0 +1,513 @@
@@ -29667,7 +31373,7 @@ index 0000000..1e04107
 +});
 diff --git a/vendor/quinn-udp/tests/tests.rs b/vendor/quinn-udp/tests/tests.rs
 new file mode 100644
-index 0000000..7d6de06
+index 0000000000000000000000000000000000000000..7d6de06553299eb4935a6cf9666e9f87e92a1921
 --- /dev/null
 +++ b/vendor/quinn-udp/tests/tests.rs
 @@ -0,0 +1,371 @@
@@ -30044,7 +31750,7 @@ index 0000000..7d6de06
 +}
 diff --git a/vendor/quinn/.cargo-ok b/vendor/quinn/.cargo-ok
 new file mode 100644
-index 0000000..5f8b795
+index 0000000000000000000000000000000000000000..5f8b795830acbab5961c1a28c76a7916c9631493
 --- /dev/null
 +++ b/vendor/quinn/.cargo-ok
 @@ -0,0 +1 @@
@@ -30052,7 +31758,7 @@ index 0000000..5f8b795
 \ No newline at end of file
 diff --git a/vendor/quinn/.cargo_vcs_info.json b/vendor/quinn/.cargo_vcs_info.json
 new file mode 100644
-index 0000000..080bb07
+index 0000000000000000000000000000000000000000..080bb07ec62d69713608ee0393a4c9b660aaf388
 --- /dev/null
 +++ b/vendor/quinn/.cargo_vcs_info.json
 @@ -0,0 +1,6 @@
@@ -30065,7 +31771,7 @@ index 0000000..080bb07
 \ No newline at end of file
 diff --git a/vendor/quinn/Cargo.lock b/vendor/quinn/Cargo.lock
 new file mode 100644
-index 0000000..610f83c
+index 0000000000000000000000000000000000000000..610f83c9f68eb7e6118b36a5cd7799587fb42eca
 --- /dev/null
 +++ b/vendor/quinn/Cargo.lock
 @@ -0,0 +1,2555 @@
@@ -32626,7 +34332,7 @@ index 0000000..610f83c
 +checksum = "b8848ee67ecc8aedbaf3e4122217aff892639231befc6a1b58d29fff4c2cabaa"
 diff --git a/vendor/quinn/Cargo.toml b/vendor/quinn/Cargo.toml
 new file mode 100644
-index 0000000..9efcb58
+index 0000000000000000000000000000000000000000..9072f5a323c585f062895505d608d3e3d1f6ea81
 --- /dev/null
 +++ b/vendor/quinn/Cargo.toml
 @@ -0,0 +1,260 @@
@@ -32826,7 +34532,7 @@ index 0000000..9efcb58
 +default-features = false
 +
 +[dependencies.udp]
-+version = "0.5"
++path = "../quinn-udp"
 +features = ["tracing"]
 +default-features = false
 +package = "quinn-udp"
@@ -32892,7 +34598,7 @@ index 0000000..9efcb58
 +version = ">=0.5, <0.7"
 diff --git a/vendor/quinn/Cargo.toml.orig b/vendor/quinn/Cargo.toml.orig
 new file mode 100644
-index 0000000..145ff32
+index 0000000000000000000000000000000000000000..145ff32e1bf7b441ba36b8405f92db167d41f12a
 --- /dev/null
 +++ b/vendor/quinn/Cargo.toml.orig
 @@ -0,0 +1,123 @@
@@ -33021,7 +34727,7 @@ index 0000000..145ff32
 +features = ["lock_tracking", "rustls-aws-lc-rs", "rustls-ring", "runtime-tokio", "runtime-async-std", "runtime-smol", "log", "rustls-log"]
 diff --git a/vendor/quinn/LICENSE-APACHE b/vendor/quinn/LICENSE-APACHE
 new file mode 100644
-index 0000000..261eeb9
+index 0000000000000000000000000000000000000000..261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64
 --- /dev/null
 +++ b/vendor/quinn/LICENSE-APACHE
 @@ -0,0 +1,201 @@
@@ -33228,7 +34934,7 @@ index 0000000..261eeb9
 +   limitations under the License.
 diff --git a/vendor/quinn/LICENSE-MIT b/vendor/quinn/LICENSE-MIT
 new file mode 100644
-index 0000000..f656104
+index 0000000000000000000000000000000000000000..f656104056377cb81385873ec137545e5f154f17
 --- /dev/null
 +++ b/vendor/quinn/LICENSE-MIT
 @@ -0,0 +1,7 @@
@@ -33241,7 +34947,7 @@ index 0000000..f656104
 +THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 diff --git a/vendor/quinn/README.md b/vendor/quinn/README.md
 new file mode 100644
-index 0000000..02546bd
+index 0000000000000000000000000000000000000000..02546bde43381d8b370505abd34bfbf1733a36c2
 --- /dev/null
 +++ b/vendor/quinn/README.md
 @@ -0,0 +1,127 @@
@@ -33374,7 +35080,7 @@ index 0000000..02546bd
 +[sans-io]: https://sans-io.readthedocs.io/how-to-sans-io.html
 diff --git a/vendor/quinn/benches/bench.rs b/vendor/quinn/benches/bench.rs
 new file mode 100644
-index 0000000..b438492
+index 0000000000000000000000000000000000000000..b438492a5fa9e8f2e14dfc0c9a3fb091d760edec
 --- /dev/null
 +++ b/vendor/quinn/benches/bench.rs
 @@ -0,0 +1,170 @@
@@ -33550,7 +35256,7 @@ index 0000000..b438492
 +const SMALL_DATA: &[u8] = &[0xAB; 1];
 diff --git a/vendor/quinn/build.rs b/vendor/quinn/build.rs
 new file mode 100644
-index 0000000..a22d424
+index 0000000000000000000000000000000000000000..a22d42441215a727ac80eb1f5d2cc950e050f9e8
 --- /dev/null
 +++ b/vendor/quinn/build.rs
 @@ -0,0 +1,10 @@
@@ -33566,7 +35272,7 @@ index 0000000..a22d424
 +}
 diff --git a/vendor/quinn/examples/README.md b/vendor/quinn/examples/README.md
 new file mode 100644
-index 0000000..4baf933
+index 0000000000000000000000000000000000000000..4baf9333690a62f742f8e9d868645e16e136bfcb
 --- /dev/null
 +++ b/vendor/quinn/examples/README.md
 @@ -0,0 +1,92 @@
@@ -33664,7 +35370,7 @@ index 0000000..4baf933
 +endpoint.
 diff --git a/vendor/quinn/examples/client.rs b/vendor/quinn/examples/client.rs
 new file mode 100644
-index 0000000..ea85e02
+index 0000000000000000000000000000000000000000..ea85e02c3c5bf6409091bb5823ef876583198a17
 --- /dev/null
 +++ b/vendor/quinn/examples/client.rs
 @@ -0,0 +1,169 @@
@@ -33839,7 +35545,7 @@ index 0000000..ea85e02
 +}
 diff --git a/vendor/quinn/examples/common/mod.rs b/vendor/quinn/examples/common/mod.rs
 new file mode 100644
-index 0000000..4cae652
+index 0000000000000000000000000000000000000000..4cae6525dbb09946b3af81579bb1deecfc529340
 --- /dev/null
 +++ b/vendor/quinn/examples/common/mod.rs
 @@ -0,0 +1,73 @@
@@ -33918,7 +35624,7 @@ index 0000000..4cae652
 +pub const ALPN_QUIC_HTTP: &[&[u8]] = &[b"hq-29"];
 diff --git a/vendor/quinn/examples/connection.rs b/vendor/quinn/examples/connection.rs
 new file mode 100644
-index 0000000..37cbe46
+index 0000000000000000000000000000000000000000..37cbe46d29cfd133eb6c00095159ab9bbccbed63
 --- /dev/null
 +++ b/vendor/quinn/examples/connection.rs
 @@ -0,0 +1,45 @@
@@ -33969,7 +35675,7 @@ index 0000000..37cbe46
 +}
 diff --git a/vendor/quinn/examples/insecure_connection.rs b/vendor/quinn/examples/insecure_connection.rs
 new file mode 100644
-index 0000000..91b987b
+index 0000000000000000000000000000000000000000..91b987be004f8d20f6d4e32c32dcb6e78e12f8f2
 --- /dev/null
 +++ b/vendor/quinn/examples/insecure_connection.rs
 @@ -0,0 +1,118 @@
@@ -34093,7 +35799,7 @@ index 0000000..91b987b
 +}
 diff --git a/vendor/quinn/examples/server.rs b/vendor/quinn/examples/server.rs
 new file mode 100644
-index 0000000..3f0b674
+index 0000000000000000000000000000000000000000..3f0b6740f5a53a62aa95607139748e01ce594cd7
 --- /dev/null
 +++ b/vendor/quinn/examples/server.rs
 @@ -0,0 +1,274 @@
@@ -34373,7 +36079,7 @@ index 0000000..3f0b674
 +}
 diff --git a/vendor/quinn/examples/single_socket.rs b/vendor/quinn/examples/single_socket.rs
 new file mode 100644
-index 0000000..2df2229
+index 0000000000000000000000000000000000000000..2df2229eaea4f776e2a5f0a17ace65856c5c326d
 --- /dev/null
 +++ b/vendor/quinn/examples/single_socket.rs
 @@ -0,0 +1,65 @@
@@ -34444,7 +36150,7 @@ index 0000000..2df2229
 +}
 diff --git a/vendor/quinn/src/connection.rs b/vendor/quinn/src/connection.rs
 new file mode 100644
-index 0000000..ff449dd
+index 0000000000000000000000000000000000000000..ff449dd65a5627c916048292320de8e81f20e16b
 --- /dev/null
 +++ b/vendor/quinn/src/connection.rs
 @@ -0,0 +1,1341 @@
@@ -35791,7 +37497,7 @@ index 0000000..ff449dd
 +const MAX_TRANSMIT_SEGMENTS: usize = 10;
 diff --git a/vendor/quinn/src/endpoint.rs b/vendor/quinn/src/endpoint.rs
 new file mode 100644
-index 0000000..9918613
+index 0000000000000000000000000000000000000000..9918613c10b28bb82920c33465cb9f6c3f6fa1c0
 --- /dev/null
 +++ b/vendor/quinn/src/endpoint.rs
 @@ -0,0 +1,879 @@
@@ -36676,7 +38382,7 @@ index 0000000..9918613
 +}
 diff --git a/vendor/quinn/src/incoming.rs b/vendor/quinn/src/incoming.rs
 new file mode 100644
-index 0000000..8eced8c
+index 0000000000000000000000000000000000000000..8eced8cdcd59b004e0cf7e8bdf597343e639e57f
 --- /dev/null
 +++ b/vendor/quinn/src/incoming.rs
 @@ -0,0 +1,152 @@
@@ -36834,7 +38540,7 @@ index 0000000..8eced8c
 +}
 diff --git a/vendor/quinn/src/lib.rs b/vendor/quinn/src/lib.rs
 new file mode 100644
-index 0000000..82becdb
+index 0000000000000000000000000000000000000000..82becdb1dece41998126f94859d7c718ee7fe1f3
 --- /dev/null
 +++ b/vendor/quinn/src/lib.rs
 @@ -0,0 +1,136 @@
@@ -36976,7 +38682,7 @@ index 0000000..82becdb
 +const RECV_TIME_BOUND: Duration = Duration::from_micros(50);
 diff --git a/vendor/quinn/src/mutex.rs b/vendor/quinn/src/mutex.rs
 new file mode 100644
-index 0000000..bdefd72
+index 0000000000000000000000000000000000000000..bdefd7250d5854dd5270eaff359c2547f627c864
 --- /dev/null
 +++ b/vendor/quinn/src/mutex.rs
 @@ -0,0 +1,163 @@
@@ -37145,7 +38851,7 @@ index 0000000..bdefd72
 +pub(crate) use non_tracking::Mutex;
 diff --git a/vendor/quinn/src/recv_stream.rs b/vendor/quinn/src/recv_stream.rs
 new file mode 100644
-index 0000000..2c3afb9
+index 0000000000000000000000000000000000000000..2c3afb9fc03dc5ab0045b61503dbff53b900d49a
 --- /dev/null
 +++ b/vendor/quinn/src/recv_stream.rs
 @@ -0,0 +1,804 @@
@@ -37955,7 +39661,7 @@ index 0000000..2c3afb9
 +}
 diff --git a/vendor/quinn/src/runtime.rs b/vendor/quinn/src/runtime.rs
 new file mode 100644
-index 0000000..d92a966
+index 0000000000000000000000000000000000000000..d92a96615cbbc233c25759fd05b6923b04c6d2ba
 --- /dev/null
 +++ b/vendor/quinn/src/runtime.rs
 @@ -0,0 +1,201 @@
@@ -38162,7 +39868,7 @@ index 0000000..d92a966
 +pub use self::async_io::*;
 diff --git a/vendor/quinn/src/runtime/async_io.rs b/vendor/quinn/src/runtime/async_io.rs
 new file mode 100644
-index 0000000..ab26bdb
+index 0000000000000000000000000000000000000000..ab26bdb719b8cc0a246871bcf231721118c9ce84
 --- /dev/null
 +++ b/vendor/quinn/src/runtime/async_io.rs
 @@ -0,0 +1,147 @@
@@ -38315,7 +40021,7 @@ index 0000000..ab26bdb
 +}
 diff --git a/vendor/quinn/src/runtime/tokio.rs b/vendor/quinn/src/runtime/tokio.rs
 new file mode 100644
-index 0000000..0e42366
+index 0000000000000000000000000000000000000000..0e423660d389fa711ebb26360cc5691d0f45dfd4
 --- /dev/null
 +++ b/vendor/quinn/src/runtime/tokio.rs
 @@ -0,0 +1,102 @@
@@ -38423,7 +40129,7 @@ index 0000000..0e42366
 +}
 diff --git a/vendor/quinn/src/send_stream.rs b/vendor/quinn/src/send_stream.rs
 new file mode 100644
-index 0000000..b1258e0
+index 0000000000000000000000000000000000000000..b1258e0778e414452bffbb97959e5273fa89fdf4
 --- /dev/null
 +++ b/vendor/quinn/src/send_stream.rs
 @@ -0,0 +1,443 @@
@@ -38872,7 +40578,7 @@ index 0000000..b1258e0
 +}
 diff --git a/vendor/quinn/src/tests.rs b/vendor/quinn/src/tests.rs
 new file mode 100644
-index 0000000..6ab7bff
+index 0000000000000000000000000000000000000000..6ab7bff3d0f824d9bdecd3a974e61ddb2ac9143e
 --- /dev/null
 +++ b/vendor/quinn/src/tests.rs
 @@ -0,0 +1,1111 @@
@@ -39989,7 +41695,7 @@ index 0000000..6ab7bff
 +}
 diff --git a/vendor/quinn/src/work_limiter.rs b/vendor/quinn/src/work_limiter.rs
 new file mode 100644
-index 0000000..c3c3d35
+index 0000000000000000000000000000000000000000..c3c3d3551d1a145c743bcd250db29f8b7c86176e
 --- /dev/null
 +++ b/vendor/quinn/src/work_limiter.rs
 @@ -0,0 +1,224 @@
@@ -40219,7 +41925,7 @@ index 0000000..c3c3d35
 +}
 diff --git a/vendor/quinn/tests/many_connections.rs b/vendor/quinn/tests/many_connections.rs
 new file mode 100644
-index 0000000..a22371e
+index 0000000000000000000000000000000000000000..a22371e791da5ca354e35aef40ba57a3b992067a
 --- /dev/null
 +++ b/vendor/quinn/tests/many_connections.rs
 @@ -0,0 +1,187 @@
@@ -40412,7 +42118,7 @@ index 0000000..a22371e
 +}
 diff --git a/vendor/quinn/tests/post_quantum.rs b/vendor/quinn/tests/post_quantum.rs
 new file mode 100644
-index 0000000..8983794
+index 0000000000000000000000000000000000000000..8983794b1a589720997bee55ff5aab84458aa54d
 --- /dev/null
 +++ b/vendor/quinn/tests/post_quantum.rs
 @@ -0,0 +1,124 @@
@@ -40540,6 +42246,3 @@ index 0000000..8983794
 +    let endpoint = Endpoint::server(server_config, bind_addr)?;
 +    Ok((endpoint, cert))
 +}
--- 
-2.55.0.windows.5
-
